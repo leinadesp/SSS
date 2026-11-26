@@ -1,41 +1,103 @@
 # P3. Automatización y alerta ante caída
+<!-- etiquetas: systemd, journalctl, rc.local, Discord, webhook -->
 
 ## Objetivo
-Que una máquina, tras cada arranque, deje un informe de si el apagado anterior fue limpio o una caída, y avise por Discord.
+Que una máquina, tras cada arranque, deje un informe de si el apagado anterior fue limpio o una caída, y avise por Discord cuando fue una caída.
+
+## Cómo funciona
+```text
+ arranque ──▶ systemd ──▶ post-reboot-check.service (oneshot)
+                              │
+                              ▼
+                     reporte-reinicio.sh
+                              │  lee el diario del arranque anterior (journalctl -b -1)
+                              ▼
+            ¿hay mensajes de apagado ordenado?
+              sí ──▶ LIMPIO       no ──▶ CAÍDA SUCIA       sin datos ──▶ DESCONOCIDO
+                              │
+                              ▼
+        informe en /var/log  +  si es caída: aviso por webhook a Discord
+```
+
+Un apagado ordenado deja en el diario mensajes de systemd (`Reached target ... Power-Off`, `Journal stopped`). Una caída (corte de luz, bloqueo) corta el registro de golpe, sin esos mensajes. El script busca esas líneas y decide.
 
 ## Qué hice
-- Escribí un script (`reporte-reinicio.sh`) que lee el diario de systemd del arranque anterior y decide: **limpio**, **caída sucia** o **desconocido**. También recoge errores del kernel y el espacio en disco.
-- **Parte A:** lo lancé al arrancar con `/etc/rc.local`, el método heredado.
-- **Parte B:** lo lancé con una unidad de systemd de tipo `oneshot` (el método moderno).
-- Añadí el aviso a Discord con un **webhook**.
-- Ampliación: monté el mismo sistema en un servidor de producción.
+1. Escribí `reporte-reinicio.sh`: clasifica el arranque anterior y recoge errores del kernel y espacio en disco.
+2. **Parte A:** lo lancé al arrancar con `/etc/rc.local`, el método heredado.
+3. **Parte B:** lo lancé con una unidad de systemd de tipo `oneshot`, el método moderno.
+4. **Mejora:** una segunda versión envía el aviso a Discord con un **webhook**.
+5. **Ampliación:** monté el mismo sistema en un servidor de producción, con pruebas fuera de horas punta y copia de seguridad.
 
-## Comandos y conceptos clave
-```
+## Comandos y configuración clave
+```bash
 journalctl --list-boots                    # 0 = arranque actual, -1 = el anterior
 journalctl -b -1 -n 100 --no-pager         # final del arranque anterior
-journalctl -k -b -1 -p err                 # errores del kernel
-systemctl enable --now post-reboot-check.service
-systemd-analyze verify /etc/systemd/system/post-reboot-check.service
-echo b > /proc/sysrq-trigger               # simula un corte de luz
+journalctl -k -b -1 -p err -n 15           # errores del kernel del arranque anterior
 ```
-- Un apagado ordenado deja mensajes de systemd en el diario. Una caída corta el registro de golpe.
-- El diario tiene que ser **persistente** (`Storage=persistent`), o se pierde el arranque anterior.
-- **Webhook:** una URL que recibe un POST con JSON. Discord responde **204** si el mensaje se envió.
-- La URL del webhook contiene un token: **no va en el script**, sino en un fichero con permisos 600.
 
-| | rc.local | unidad systemd |
+La unidad de systemd:
+
+```ini
+[Unit]
+Description=Informe post-arranque con alerta a Discord
+After=local-fs.target systemd-journal-flush.service time-sync.target network-online.target
+Wants=network-online.target          # espera a que haya red (hace falta para avisar)
+
+[Service]
+Type=oneshot                         # espera a que el script termine y mira su código de salida
+ExecStart=/usr/local/bin/reporte-reinicio-discord.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+systemd-analyze verify /etc/systemd/system/post-reboot-check.service   # sintaxis
+systemctl enable --now post-reboot-check.service     # enable = en cada arranque; --now = ya
+```
+
+El envío al webhook, sin guardar el secreto en el script:
+
+```bash
+source /etc/reporte-reinicio/discord.conf            # contiene WEBHOOK_URL (permisos 600)
+jq -n --arg t "$TEXTO" '{embeds:[{title:"Caída detectada",description:$t,color:15158332}]}' |
+  curl -sS --max-time 10 --retry 5 --retry-delay 5 --retry-all-errors \
+       -H "Content-Type: application/json" -d @- "$WEBHOOK_URL"
+```
+
+| | `rc.local` | unidad systemd |
 |---|---|---|
-| Dependencias | Las fija el sistema | Las declaras tú (red, montajes, reloj) |
-| Errores | Un fallo corta el resto | La unidad queda en `failed` |
+| Origen | SysV init, solo por compatibilidad | Nativo de systemd |
+| Dependencias | Las fija el sistema | Las declaras tú: montajes, reloj, red |
+| Tipo | `forking` | `oneshot` con `RemainAfterExit` |
+| Errores | Un fallo corta el resto | La unidad queda en `failed` y se ve con `systemctl --failed` |
+
+## Problemas y soluciones
+| Problema | Causa | Solución |
+|---|---|---|
+| `rc.local` no se ejecutaba | Sin el bit de ejecución, systemd lo ignora | `chmod 755 /etc/rc.local` |
+| No había arranque anterior en el diario | El diario estaba en RAM | `Storage=persistent` en `journald.conf.d` |
+| Discord no admitía el nombre del canal | No acepta `&` ni mayúsculas | Usar un nombre en minúsculas con guiones |
+| El aviso fallaba al arrancar | La red aún no estaba lista | `network-online.target` y reintentos de `curl` |
+| Falsos «LIMPIO» en producción | Cada sesión de cron escribe `Reached target Shutdown` | Mirar solo los mensajes de PID 1 y de journald |
+| `fail2ban` bloqueado por SELinux | Política en modo Enforcing | Módulo local de SELinux |
+
+## Cómo lo comprobé
+- Simulé un corte de luz con `echo b > /proc/sysrq-trigger`: reinicio inmediato, sin sincronizar ni desmontar.
+- Al arrancar, el sistema de ficheros recupera su diario y llega un aviso **rojo** al canal.
+- Con un reinicio normal el informe sale como **LIMPIO** y no se avisa.
+- `curl -w '%{http_code}'` al webhook devuelve **204** cuando el mensaje se envía.
 
 ## Resultado
-Al simular una caída, el siguiente arranque envía un aviso rojo al canal de Discord con el diagnóstico.
+Al simular una caída, el siguiente arranque envía a Discord un aviso con el diagnóstico: tipo de caída, errores del kernel y espacio en disco.
 
 ## Lo aprendido
-- systemd permite decidir **cuándo** se ejecuta un script con precisión.
-- Un secreto nunca debe estar en el código ni en un repositorio.
-- En producción hay que probar fuera de horas punta y con copia de seguridad.
+- systemd permite decidir **cuándo** se ejecuta un script y de qué depende.
+- `Type=oneshot` es para tareas que terminan; `simple` es para demonios que se quedan en marcha.
+- Un webhook es una URL que recibe un POST con JSON. Su token es un secreto: va en un fichero con permisos 600, nunca en el código ni en un repositorio.
+- El script solo avisa cuando el servidor **vuelve** a arrancar. Si no arranca, hace falta un monitor externo.
+- En producción se prueba fuera de horas punta y con copia de seguridad.
 
 ## Fuentes
-- [Webhooks de Discord](https://discord.com/developers/docs/resources/webhook) · [systemd.service](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html)
+- [Webhooks de Discord](https://discord.com/developers/docs/resources/webhook) · [systemd.service](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html) · [journalctl](https://www.freedesktop.org/software/systemd/man/latest/journalctl.html)

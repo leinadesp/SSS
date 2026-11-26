@@ -1,31 +1,73 @@
 # P9. Docker en instancias OCI
+<!-- etiquetas: Oracle Cloud, OCI, Docker, Compose, nginx, SSH -->
 
 ## Objetivo
-Llevar a una instancia de Oracle Cloud lo que antes se hacía con máquinas virtuales, y desplegar un servidor web con Docker.
+Llevar a una instancia de Oracle Cloud lo que antes se hacía con máquinas virtuales (acceso, red, instancia, SSH con clave) y desplegar encima un servidor web con Docker y Docker Compose.
+
+## Cómo funciona
+```text
+ Internet ──▶ puerta de enlace de Internet ──▶ subred pública ──▶ instancia (Ubuntu ARM)
+                                                │                    ├─ SSH :22
+                                    lista de seguridad               └─ Docker ─▶ nginx :80
+                                    (solo puertos y orígenes
+                                     que se permiten)
+ Todo dentro de una VCN: red virtual privada con su CIDR, subredes, rutas y listas de seguridad
+```
+
+La **VCN** es la red virtual privada de OCI. Una subred es **pública** si su ruta `0.0.0.0/0` sale por la puerta de enlace de Internet. La **lista de seguridad** filtra por puerto y origen: es el primer cortafuegos, antes del de la máquina.
 
 ## Qué hice
-- Elegí la **región principal** (permanente) y activé la **verificación en dos pasos**.
-- Usé la red virtual (VCN) y la subred pública existentes, con su lista de seguridad.
-- Trabajé con una instancia Ubuntu ARM de la capa gratuita (Always Free). La segunda no se pudo crear por falta de capacidad, y un script la reintenta cada 5 minutos con la CLI de Oracle.
-- Conexión SSH con clave desde PowerShell y Bitvise, y un usuario adicional con su propia clave.
-- Instalé Docker y Compose y lancé **nginx** con `docker run` y con Compose en `/stacks/nginx`.
+1. Elegí la **región principal** (es permanente y contiene el dominio de identidad), la más cercana y dentro de la UE, y activé la **verificación en dos pasos** con la app móvil.
+2. Usé la VCN y la subred pública existentes, con una lista de seguridad que solo abre SSH, HTTP y el puerto de la VPN.
+3. Trabajé con una instancia Ubuntu ARM de la capa gratuita (**Always Free**). La segunda no se pudo crear por falta de capacidad: un script la reintenta cada 5 minutos.
+4. Entré por SSH con clave desde PowerShell y Bitvise, y creé un usuario adicional con su propia clave.
+5. Instalé Docker y Compose desde el repositorio oficial y lancé **nginx** con `docker run` y con Compose en `/stacks/nginx`.
 
-## Comandos y conceptos clave
-```
+## Comandos y configuración clave
+```bash
 ssh -i ~/.ssh/clave usuario@IP_DEL_SERVIDOR
-ssh-keygen -R IP_DEL_SERVIDOR               # repetir la primera conexión
-sudo usermod -aG docker usuario             # se aplica en una sesión nueva
-docker run -d --name nginx-prueba -p 80:80 nginx
-docker compose up -d && docker compose ps
+ssh-keygen -R IP_DEL_SERVIDOR                   # borrar la huella para repetir la primera conexión
+sudo usermod -aG docker usuario                 # solo se aplica en una sesión NUEVA
+docker run -d --name nginx-prueba -p 80:80 nginx ; curl -I http://localhost
+cd /stacks/nginx && docker compose up -d && docker compose ps && docker compose logs -f
 ```
-- **Fingerprint:** hash de la clave pública del servidor. SSH avisa si cambia (posible intermediario o servidor reinstalado).
-- **VCN:** red virtual privada. La subred es pública si su ruta sale por la puerta de enlace de Internet; la lista de seguridad filtra por puerto y origen.
-- **MFA:** otra prueba además de la contraseña (app móvil, TOTP, llave FIDO…).
-- **Autenticación de instancia:** la propia instancia se identifica ante Oracle, sin guardar claves de API.
 
-## Incidencias
-- `permission denied` en el socket de Docker: la sesión conserva los grupos con los que entró. Se resuelve cerrando sesión y volviendo a entrar.
-- `port is already allocated`: otro contenedor ya usaba el puerto 80.
+Usuario adicional con su propia clave:
+
+```bash
+sudo adduser --disabled-password --gecos "" usuario2
+sudo install -d -m 700 -o usuario2 -g usuario2 /home/usuario2/.ssh
+echo "ssh-ed25519 AAAA... usuario2@instancia" | sudo tee /home/usuario2/.ssh/authorized_keys
+sudo chown usuario2:usuario2 /home/usuario2/.ssh/authorized_keys ; sudo chmod 600 /home/usuario2/.ssh/authorized_keys
+```
+
+El reintento de la instancia que falta, desde la propia instancia, sin guardar claves de API:
+
+```text
+ bucle cada 5 min ──▶ OCI CLI con «instance principal» ──▶ ¿capacidad? sí: crea · no: espera
+ (candado flock para que no haya dos a la vez)
+```
+
+- **Fingerprint:** hash SHA-256 de la clave pública del **servidor**. SSH la guarda en `known_hosts` y avisa si cambia (servidor reinstalado o intermediario). Cada tipo de clave tiene la suya.
+- **Instance principal:** la propia instancia se identifica ante Oracle mediante un grupo dinámico y una política, y no hay claves de API en el disco.
+- **MFA:** otra prueba además de la contraseña: app móvil, TOTP, SMS o correo, o llave FIDO (la más resistente).
+- **Always Free:** hasta 4 OCPU y 24 GB en la serie A1, pero el límite real de esta cuenta era 2 núcleos y 12 GB.
+- **YAML:** sangría con espacios (nunca tabuladores), pares `clave: valor` y listas con `-`.
+
+## Problemas y soluciones
+| Problema | Causa | Solución |
+|---|---|---|
+| «Capacidad insuficiente» al crear la segunda instancia | No hay capacidad A1 y la región solo tiene un dominio de disponibilidad | Script que reintenta cada 5 minutos |
+| `permission denied` en el socket de Docker | La sesión conserva los grupos con los que entró | `exit` y volver a entrar, o `newgrp docker` |
+| `port is already allocated` | Otro contenedor ya usaba el puerto 80 | `docker ps --filter publish=80`, `docker rm -f` y `docker compose down` |
+| No se podía repetir la primera conexión SSH | La huella ya estaba guardada | `ssh-keygen -R IP_DEL_SERVIDOR` |
+| Dos servicios queriendo el 80 | Solo uno puede escuchar en un puerto | Parar uno antes de arrancar el otro |
+
+## Cómo lo comprobé
+- `ssh` con clave a la instancia, y dentro `nproc` y `free -h` para ver los recursos.
+- `http://IP_DEL_SERVIDOR` muestra «Welcome to nginx!».
+- `groups` incluye `docker` y `docker ps` funciona sin `sudo`.
+- El registro del script de reintento muestra «Sin capacidad» hasta que se crea.
 
 ## Resultado
 Un servidor web nginx accesible desde Internet, desplegado con Docker, en una instancia a coste cero.
@@ -34,6 +76,7 @@ Un servidor web nginx accesible desde Internet, desplegado con Docker, en una in
 - Una instancia en la nube es una máquina virtual más, pero con otra red y otras reglas de acceso.
 - La capacidad no está garantizada ni en la capa gratuita.
 - Los grupos del usuario se leen al iniciar sesión.
+- `docker run` lanza un contenedor con opciones a mano; Compose describe uno o varios en un YAML versionable.
 
 ## Fuentes
-- [Oracle Cloud Always Free](https://www.oracle.com/cloud/free/) · [Docker Engine en Ubuntu](https://docs.docker.com/engine/install/ubuntu/)
+- [Oracle Cloud Always Free](https://www.oracle.com/cloud/free/) · [Docker Engine en Ubuntu](https://docs.docker.com/engine/install/ubuntu/) · [Docker Compose](https://docs.docker.com/compose/)

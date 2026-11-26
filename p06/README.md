@@ -1,29 +1,82 @@
 # P6. VS Code e IA for beginners
+<!-- etiquetas: VS Code, Python, Flask, IA, API -->
 
 ## Objetivo
 Montar un entorno de desarrollo con un asistente de IA y crear una API mínima con Flask.
 
-## Qué hice
-- Repasé los planes de Claude y cómo se factura la API (por millón de tokens).
-- Instalé VS Code con la extensión de Python y la de Claude Code.
-- Creé un **entorno virtual**, instalé Flask y escribí una API con tres rutas.
-- La mejoré con una página de estado que usa una plantilla (Jinja2).
-
-## Comandos clave (PowerShell)
+## Cómo funciona
+```text
+ PC de desarrollo                                   Otras máquinas de la red
+┌─────────────────────────────┐   HTTP :5000       ┌────────────────────────┐
+│ VS Code + asistente de IA   │ ◀───────────────── │ curl http://IP_DEL_PC: │
+│ entorno virtual (venv)      │                    │ 5000/api               │
+│   └─ Flask  app.py          │ ─────────────────▶ │ ← JSON o página HTML   │
+└─────────────────────────────┘                    └────────────────────────┘
+ rutas:  /  →  texto      /api  →  JSON (saludo y hora)      /info  →  página (Jinja2)
 ```
+
+El asistente es **agéntico**: lee archivos del proyecto, propone cambios y ejecuta comandos. Se referencia un archivo con `@app.py`.
+
+## Qué hice
+1. Repasé los planes de Claude y cómo se factura la API (por millón de tokens).
+2. Instalé **VS Code** con la extensión de Python y la de **Claude Code**, e inicié sesión.
+3. Creé un **entorno virtual**, instalé Flask y escribí una API con tres rutas.
+4. La mejoré con una página de estado que usa una plantilla (**Jinja2**).
+5. La consumí desde otras máquinas de la red.
+
+## Comandos y configuración clave
+```powershell
 python -m venv venv
-.\venv\Scripts\Activate.ps1
+.\venv\Scripts\Activate.ps1            # aparece (venv) en el prompt
 pip install flask
-python app.py                 # escucha en el puerto 5000
+python app.py                          # escucha en el puerto 5000; Ctrl+C para parar
 curl.exe http://localhost:5000/api
+netstat -ano | findstr :5000           # LISTENING en 0.0.0.0
+```
+
+Estructura de la API:
+
+```python
+from flask import Flask, jsonify, render_template
+from datetime import datetime
+
+app = Flask(__name__)
+
+@app.route("/")
+def inicio():
+    return "API de prácticas"
+
+@app.route("/api")
+def api():
+    return jsonify(saludo="Hola", hora=datetime.now().strftime("%H:%M:%S"))
+
+@app.route("/info")
+def info():
+    return render_template("info.html", estado="Activo")   # templates/info.html (Jinja2)
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=5000, debug=False)         # 0.0.0.0: accesible desde la red
 ```
 
 ## Conceptos clave
 - **Entorno virtual:** instala las librerías solo para el proyecto, no para todo el sistema.
 - **`host="0.0.0.0"`:** escucha en todas las interfaces; con `127.0.0.1` solo sería local.
-- **`debug=True`:** útil en desarrollo, pero **nunca** en un servidor accesible desde la red.
-- **Asistente agéntico:** lee archivos, propone cambios y ejecuta comandos. En modo manual se acepta o rechaza cada cambio, que es lo recomendable al aprender.
-- En PowerShell `curl` es un alias de otra orden; el real es `curl.exe`.
+- **`debug=True`:** cómodo en desarrollo (recarga y muestra errores), pero **nunca** en un servidor accesible desde la red, porque permite ejecutar código. En producción: `debug=False` y un servidor WSGI.
+- **Modo del asistente:** en *Auto* aplica los cambios; en *Manual* enseña el cambio y espera. Mientras se aprende, mejor Manual.
+
+## Problemas y soluciones
+| Problema | Causa | Solución |
+|---|---|---|
+| `python` abría la tienda de Microsoft | El alias de ejecución de aplicaciones suplantaba a Python | Desactivar los alias de `python.exe` y `python3.exe` |
+| Python «no se encuentra» | No estaba en el PATH | Añadir la carpeta de Python y su subcarpeta `Scripts`, y abrir una terminal nueva |
+| `curl` no hacía lo esperado | En PowerShell 5.1 es un alias de `Invoke-WebRequest` | Usar `curl.exe` |
+| Los acentos salían mal | PowerShell 5.1 no interpreta la respuesta como UTF-8 | Es un problema de la consola, no de la API |
+| 404 en `/favicon.ico` | El navegador lo pide solo y la app no lo tiene | No hace falta arreglarlo |
+
+## Cómo lo comprobé
+- `curl.exe` a `/api` desde el propio PC, y desde otra máquina Linux con la IP del PC.
+- `netstat` para ver el puerto 5000 en escucha en todas las interfaces.
+- Abrir `/info` en el navegador y ver la página renderizada.
 
 ## Resultado
 Una API que responde en `/`, `/api` (JSON con un saludo y la hora) y `/info` (página HTML), accesible desde otras máquinas de la red.
@@ -34,4 +87,4 @@ Una API que responde en `/`, `/api` (JSON con un saludo y la hora) y `/info` (p�
 - Que los problemas con Python en Windows suelen ser de PATH o del alias de la tienda.
 
 ## Fuentes
-- [Documentación de Flask](https://flask.palletsprojects.com/) · [Claude Code](https://docs.claude.com/en/docs/claude-code/overview)
+- [Documentación de Flask](https://flask.palletsprojects.com/) · [Claude Code](https://docs.claude.com/en/docs/claude-code/overview) · [venv](https://docs.python.org/3/library/venv.html)

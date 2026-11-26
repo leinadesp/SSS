@@ -1,129 +1,253 @@
 #!/usr/bin/env python3
 # =====================================================================
-# build.py  -  Versión 1.0
-# Genera web/index.html (una sola página, sin dependencias externas) a
-# partir de los README.md del repositorio, con un código QR que apunta
-# al repositorio de GitHub.
+# build.py  -  Versión 2.0
+# Genera la web (varias páginas, tema oscuro, sin dependencias externas
+# en el navegador) a partir de los README.md del repositorio:
 #
-# Uso:      python3 web/build.py --repo https://github.com/USUARIO/REPOSITORIO
-#           (desde la raíz del repositorio; hace falta: pip install markdown)
-# Salida:   web/index.html (se sube tal cual a trixieando.com)
+#   _sitio/index.html      portada: presentación, QR, tarjetas, enlaces
+#   _sitio/pNN.html        una página por práctica, con menú lateral
+#   _sitio/404.html        página de error
+#   _sitio/assets/         style.css, app.js, favicon y code.css
+#   _sitio/CNAME           dominio propio (se copia desde web/CNAME)
+#
+# Los README.md son la única fuente: se edita el README de la práctica y
+# la web se regenera sola (lo hace el flujo .github/workflows/pages.yml).
+#
+# Uso:      python3 web/build.py --repo https://github.com/USUARIO/REPO
+#           (desde la raíz del repositorio; hace falta:
+#            pip install markdown pygments)
+# Opciones: --salida CARPETA   (por defecto _sitio)
 # Permisos: chmod 644 (se ejecuta con python3, no hace falta permiso x)
 #
+# Etiquetas de una práctica: una línea invisible bajo el título del
+# README, por ejemplo   <!-- etiquetas: SSH, ufw, Debian -->
+#
 # Historial de cambios:
-#   v1.0 (26-11-2026) Primera versión.
+#   v1.0 (26-11-2026) Una sola página.
+#   v2.0 (26-11-2026) Varias páginas, tema oscuro, menú lateral, filtro,
+#                     botón de copiar y resaltado de código.
 # =====================================================================
-import argparse, html, re, sys
+import argparse, datetime, html, re, shutil, sys
 from pathlib import Path
+from string import Template
+
 import markdown
+from pygments.formatters import HtmlFormatter
+
 sys.path.insert(0, str(Path(__file__).parent))
 import qr
 
 RAIZ = Path(__file__).resolve().parent.parent
-PLANTILLA_REPO = "https://github.com/TU_USUARIO/asir-practicas"
+WEB = RAIZ / "web"
+PLANTILLA_REPO = "https://github.com/TU_USUARIO/TU_REPOSITORIO"
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--repo", default=PLANTILLA_REPO, help="URL del repositorio de GitHub")
+ap.add_argument("--salida", default=str(RAIZ / "_sitio"), help="carpeta de salida")
 args = ap.parse_args()
 if args.repo == PLANTILLA_REPO:
     print("AVISO: falta --repo con tu URL real; el QR apunta a una dirección de ejemplo.", file=sys.stderr)
+REPO = args.repo.rstrip("/")
+SALIDA = Path(args.salida)
 
-md = markdown.Markdown(extensions=["tables", "fenced_code", "sane_lists"])
+# --- Markdown -------------------------------------------------------------
+md = markdown.Markdown(
+    extensions=["tables", "fenced_code", "sane_lists", "toc", "codehilite"],
+    extension_configs={
+        "codehilite": {"guess_lang": False, "css_class": "codehilite"},
+        "toc": {"toc_depth": "2-2", "permalink": False},
+    },
+)
+
 
 def convertir(texto):
     md.reset()
     h = md.convert(texto)
-    # los enlaces a carpetas del repositorio pasan a ser anclas de la página
-    h = re.sub(r'href="p(\d\d)/README\.md"', r'href="#p\1"', h)
+    # enlaces a carpetas del repositorio -> páginas de la web
+    h = re.sub(r'href="p(\d\d)/README\.md"', r'href="p\1.html"', h)
+    # las tablas van dentro de una caja con desplazamiento horizontal
+    h = h.replace("<table>", '<div class="tabla"><table>').replace("</table>", "</table></div>")
     return h
 
-# --- Inicio: el README principal sin el título ----------------------------
-principal = (RAIZ / "README.md").read_text(encoding="utf-8")
-principal = re.sub(r"^# .*\n", "", principal, count=1)
-principal = principal.split("## Prácticas")
-intro = convertir(principal[0])
-resto = convertir("## Prácticas" + principal[1])
 
-# --- Prácticas -------------------------------------------------------------
-secciones, chips = [], []
+def esc(t):
+    return html.escape(t, quote=True)
+
+
+# --- Lectura de los README --------------------------------------------------
+principal = (RAIZ / "README.md").read_text(encoding="utf-8")
+titulo_sitio = re.match(r"# (.*)\n", principal).group(1)
+principal = re.sub(r"^# .*\n", "", principal, count=1)
+trozos = re.split(r"(?m)^## ", principal)
+intro_md = trozos[0]
+otras = {t.split("\n", 1)[0].strip(): "## " + t for t in trozos[1:]}
+
+filas = re.findall(r"(?m)^\| (P\d+) \| \[(.+?)\]\((p\d\d)/README\.md\) \| (.+?) \|\s*$", principal)
+if not filas:
+    sys.exit("No encuentro la tabla de prácticas en README.md")
+trata = {carpeta: (cod, nombre, desc) for cod, nombre, carpeta, desc in filas}
+
+practicas = []
 for d in sorted(RAIZ.glob("p[0-9][0-9]")):
-    n = d.name
     texto = (d / "README.md").read_text(encoding="utf-8")
     m = re.match(r"# (P\d+)\. (.*)\n", texto)
-    codigo, titulo = (m.group(1), m.group(2)) if m else (n.upper(), n)
-    cuerpo = convertir(re.sub(r"^# .*\n", "", texto, count=1))
+    codigo, titulo = (m.group(1), m.group(2)) if m else (d.name.upper(), d.name)
+    et = re.search(r"<!--\s*etiquetas:\s*(.*?)\s*-->", texto)
+    etiquetas = [t.strip() for t in et.group(1).split(",") if t.strip()] if et else []
+    limpio = re.sub(r"<!--.*?-->\n?", "", texto, flags=re.S)
+    cuerpo = convertir(re.sub(r"^# .*\n", "", limpio, count=1))
+    secciones = [(t["id"], t["name"]) for t in md.toc_tokens]
+    ob = re.search(r"## Objetivo\n(.+?)(?:\n\n|\n#|\Z)", limpio, flags=re.S)
+    objetivo = ob.group(1).strip().replace("\n", " ") if ob else ""
+    objetivo = re.sub(r"[`*_]", "", objetivo)
     pendiente = "Pendiente de redactar" in texto or "En curso" in texto
-    chips.append(f'<a href="#{n}">{codigo}</a>')
-    secciones.append(
-        f'<section id="{n}" class="practica{" pendiente" if pendiente else ""}">'
-        f'<h2><span class="codigo">{codigo}</span>{html.escape(titulo)}</h2>{cuerpo}'
-        f'<p class="carpeta"><a href="{args.repo}/tree/main/{n}">Ver la carpeta en GitHub</a> · <a href="#inicio">Volver al inicio</a></p>'
-        f'</section>')
+    practicas.append(dict(
+        carpeta=d.name, codigo=codigo, titulo=titulo, etiquetas=etiquetas, cuerpo=cuerpo,
+        secciones=secciones, objetivo=objetivo, pendiente=pendiente,
+        desc=trata.get(d.name, ("", "", ""))[2],
+    ))
 
-svg = qr.svg(args.repo, modulo=6, borde=2)
+fecha = datetime.date.today().strftime("%d-%m-%Y")
 
-pagina = f"""<!DOCTYPE html>
+# --- Plantillas -------------------------------------------------------------
+BASE = Template("""<!DOCTYPE html>
 <html lang="es">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Prácticas de 2º de ASIR</title>
-<meta name="description" content="Resumen de las prácticas de SAD, SRI y ADA de 2º de ASIR.">
-<style>
-:root {{ --tinta:#1b2733; --suave:#5b6b7b; --linea:#dde3ea; --fondo:#f6f8fa; --acento:#1f4e8c; --codigo:#0f1b2a; }}
-* {{ box-sizing:border-box; }}
-html {{ scroll-behavior:smooth; scroll-padding-top:64px; }}
-body {{ margin:0; font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; color:var(--tinta); background:#fff; }}
-nav {{ position:sticky; top:0; z-index:5; background:#fff; border-bottom:1px solid var(--linea); padding:10px 16px; display:flex; gap:6px; flex-wrap:wrap; align-items:center; }}
-nav strong {{ margin-right:8px; }}
-nav a {{ text-decoration:none; color:var(--acento); padding:2px 8px; border-radius:6px; font-size:14px; }}
-nav a:hover {{ background:var(--fondo); }}
-header {{ background:var(--fondo); border-bottom:1px solid var(--linea); }}
-.hero {{ max-width:960px; margin:0 auto; padding:40px 20px; display:flex; gap:32px; align-items:center; flex-wrap:wrap; }}
-.hero .texto {{ flex:1 1 380px; }}
-.hero h1 {{ margin:0 0 8px; font-size:34px; line-height:1.2; }}
-.qr {{ flex:0 0 auto; text-align:center; font-size:14px; color:var(--suave); }}
-.qr svg {{ width:176px; height:176px; display:block; margin:0 auto 8px; border:1px solid var(--linea); border-radius:8px; }}
-.boton {{ display:inline-block; margin-top:8px; padding:9px 16px; background:var(--acento); color:#fff; border-radius:8px; text-decoration:none; font-weight:600; }}
-main {{ max-width:960px; margin:0 auto; padding:8px 20px 60px; }}
-h2 {{ font-size:26px; margin:40px 0 12px; }}
-h3 {{ margin:24px 0 6px; font-size:18px; }}
-a {{ color:var(--acento); }}
-table {{ border-collapse:collapse; width:100%; margin:14px 0; font-size:15px; display:block; overflow-x:auto; }}
-th, td {{ border:1px solid var(--linea); padding:8px 10px; text-align:left; vertical-align:top; }}
-th {{ background:var(--fondo); }}
-pre {{ background:var(--codigo); color:#e6edf3; padding:14px 16px; border-radius:8px; overflow-x:auto; font-size:14px; line-height:1.5; }}
-code {{ font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:.92em; }}
-:not(pre) > code {{ background:var(--fondo); border:1px solid var(--linea); padding:1px 5px; border-radius:5px; }}
-blockquote {{ margin:14px 0; padding:8px 16px; border-left:4px solid var(--acento); background:var(--fondo); color:var(--suave); }}
-blockquote p {{ margin:4px 0; }}
-.codigo {{ display:inline-block; background:var(--acento); color:#fff; border-radius:8px; padding:0 10px; margin-right:10px; font-size:20px; }}
-.practica {{ border-top:1px solid var(--linea); }}
-.practica.pendiente > :not(h2):not(.carpeta) {{ color:var(--suave); }}
-.carpeta {{ font-size:14px; color:var(--suave); }}
-footer {{ border-top:1px solid var(--linea); padding:20px; text-align:center; font-size:14px; color:var(--suave); }}
-@media print {{ nav {{ display:none; }} }}
-</style>
+<title>$titulo</title>
+<meta name="description" content="$descripcion">
+<meta name="theme-color" content="#0d1117">
+<meta property="og:title" content="$titulo">
+<meta property="og:description" content="$descripcion">
+<meta property="og:type" content="website">
+<link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+<link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="assets/code.css">
 </head>
-<body id="inicio">
-<nav><strong>ASIR</strong>{"".join(chips)}</nav>
-<header>
-  <div class="hero">
-    <div class="texto">
-      <h1>Prácticas de 2º de ASIR</h1>
-      {intro}
-      <a class="boton" href="{args.repo}">Ver el repositorio en GitHub</a>
-    </div>
-    <div class="qr">{svg}Escanea para ir al repositorio</div>
-  </div>
+<body>
+<header class="barra">
+  <button class="menu" type="button" aria-label="Abrir el menú">&#9776;</button>
+  <a class="marca" href="index.html">ASIR<span>/</span>prácticas</a>
+  <span class="espacio"></span>
+  <a class="enlace" href="index.html">Inicio</a>
+  <a class="enlace" href="$repo">GitHub</a>
 </header>
-<main>
-{resto}
-{"".join(secciones)}
-</main>
-<footer>Resumen de prácticas de SAD, SRI y ADA · 2º de ASIR</footer>
+$cuerpo
+<footer class="pie">Resumen de prácticas de SAD, SRI y ADA &middot; 2º de ASIR &middot; generado el $fecha</footer>
+<script src="assets/app.js"></script>
 </body>
 </html>
-"""
-(RAIZ / "web" / "index.html").write_text(pagina, encoding="utf-8")
-print("Generado web/index.html")
+""")
+
+
+def lateral(actual):
+    li = []
+    for p in practicas:
+        cls = ' class="actual"' if p["carpeta"] == actual else ""
+        sub = ""
+        if p["carpeta"] == actual and p["secciones"]:
+            sub = '<ul class="sub">' + "".join(
+                f'<li><a href="#{i}">{esc(n)}</a></li>' for i, n in p["secciones"]) + "</ul>"
+        li.append(f'<li{cls}><a href="{p["carpeta"]}.html"><span class="n">{p["codigo"]}</span>'
+                  f'<span>{esc(p["titulo"])}</span></a>{sub}</li>')
+    return ('<nav class="lateral" aria-label="Prácticas"><h4>Prácticas</h4><ul>' + "".join(li) +
+            '</ul><h4>Enlaces</h4><ul><li><a href="index.html#enlaces">Enlaces importantes</a></li>'
+            '<li><a href="index.html#numeracion">Sobre la numeración</a></li>'
+            f'<li><a href="{REPO}">Repositorio</a></li></ul></nav>')
+
+
+def pagina_practica(i, p):
+    etq = "".join(f'<span class="etiqueta">{esc(t)}</span>' for t in p["etiquetas"])
+    aviso = ('<div class="pendiente-aviso">Esta práctica está en curso. El resumen se añadirá cuando '
+             'esté cerrada.</div>') if p["pendiente"] else ""
+    ant = practicas[i - 1] if i > 0 else None
+    sig = practicas[i + 1] if i < len(practicas) - 1 else None
+    pasar = '<div class="pasar">'
+    pasar += (f'<a href="{ant["carpeta"]}.html"><small>&larr; Anterior</small>{ant["codigo"]}. {esc(ant["titulo"])}</a>'
+              if ant else "<span></span>")
+    pasar += (f'<a class="sig" href="{sig["carpeta"]}.html"><small>Siguiente &rarr;</small>{sig["codigo"]}. {esc(sig["titulo"])}</a>'
+              if sig else "")
+    pasar += "</div>"
+    cuerpo = (
+        f'<div class="contenedor">{lateral(p["carpeta"])}<main class="contenido">'
+        f'<div class="migas"><a href="index.html">Inicio</a> / {p["codigo"]}</div>'
+        f'<div class="cabecera-practica"><span class="cod">{p["codigo"]}</span><h1>{esc(p["titulo"])}</h1>'
+        f'<div class="etiquetas">{etq}</div></div>{aviso}{p["cuerpo"]}'
+        f'<p class="enrepo">Fuente: <a href="{REPO}/tree/main/{p["carpeta"]}">carpeta {p["carpeta"]} en GitHub</a></p>'
+        f'{pasar}</main></div>')
+    desc = (p["objetivo"] or p["desc"])[:200]
+    return BASE.safe_substitute(
+        titulo=esc(f'{p["codigo"]}. {p["titulo"]} · Prácticas de 2º de ASIR'),
+        descripcion=esc(desc), repo=REPO, cuerpo=cuerpo, fecha=fecha)
+
+
+def tarjetas():
+    out = []
+    for p in practicas:
+        etq = "".join(f'<span class="etiqueta">{esc(t)}</span>' for t in p["etiquetas"])
+        pend = " pendiente" if p["pendiente"] else ""
+        out.append(
+            f'<a class="tarjeta{pend}" href="{p["carpeta"]}.html"><span class="cod">{p["codigo"]}</span>'
+            f'<h3>{esc(p["titulo"])}</h3><p>{esc(re.sub(r"[_*`]", "", p["desc"]))}</p>'
+            f'<div class="etiquetas">{etq}</div></a>')
+    return "".join(out)
+
+
+def portada():
+    svg = qr.svg(REPO, modulo=6, borde=2)
+    h1 = esc(titulo_sitio).replace("ASIR", "<em>ASIR</em>", 1)
+    enlaces = convertir(otras.get("Enlaces importantes", ""))
+    numeracion = convertir(otras.get("Sobre la numeración", ""))
+    enlaces = enlaces.replace("<h2", '<h2 id="enlaces"', 1) if 'id="enlaces"' not in enlaces else enlaces
+    numeracion = numeracion.replace("<h2", '<h2 id="numeracion"', 1)
+    primera = practicas[0]["carpeta"] if practicas else "index"
+    cuerpo = (
+        f'<section class="hero"><div class="hero-int"><div class="texto"><h1>{h1}</h1>'
+        f'{convertir(intro_md)}'
+        f'<div class="botones"><a class="boton" href="{primera}.html">Empezar por la P1</a>'
+        f'<a class="boton sec" href="{REPO}">Ver el repositorio en GitHub</a></div></div>'
+        f'<div class="qr"><div class="caja">{svg}</div><div class="pie">Escanea para ir al repositorio</div></div>'
+        f'</div></section>'
+        f'<main class="ancho"><h2 id="practicas">Prácticas</h2>'
+        f'<div class="filtro-caja"><input id="filtro" type="search" placeholder="Filtrar: ssh, docker, mariadb…" aria-label="Filtrar prácticas"></div>'
+        f'<div class="rejilla">{tarjetas()}</div><p class="vacio">Ninguna práctica coincide con el filtro.</p>'
+        f'{enlaces}{numeracion}</main>')
+    return BASE.safe_substitute(
+        titulo=esc("Prácticas de 2º de ASIR · SAD, SRI y ADA"),
+        descripcion=esc("Resumen de las prácticas de Seguridad y Alta Disponibilidad, Servicios de Red e Internet y Administración de Sistemas Operativos de 2º de ASIR."),
+        repo=REPO, cuerpo=cuerpo, fecha=fecha)
+
+
+def pagina_404():
+    cuerpo = ('<main class="ancho" style="padding-top:70px"><h1>No encuentro esa página</h1>'
+              '<p>Puede que la dirección esté mal escrita.</p>'
+              '<div class="botones"><a class="boton" href="index.html">Volver al inicio</a></div></main>')
+    return BASE.safe_substitute(titulo="Página no encontrada", descripcion="Página no encontrada",
+                                repo=REPO, cuerpo=cuerpo, fecha=fecha)
+
+
+# --- Escritura --------------------------------------------------------------
+if SALIDA.exists():
+    shutil.rmtree(SALIDA)
+(SALIDA / "assets").mkdir(parents=True)
+for f in (WEB / "assets").iterdir():
+    shutil.copy(f, SALIDA / "assets" / f.name)
+try:
+    css_codigo = HtmlFormatter(style="github-dark").get_style_defs(".codehilite")
+except Exception:
+    css_codigo = HtmlFormatter(style="monokai").get_style_defs(".codehilite")
+(SALIDA / "assets" / "code.css").write_text(css_codigo, encoding="utf-8")
+
+(SALIDA / "index.html").write_text(portada(), encoding="utf-8")
+for i, p in enumerate(practicas):
+    (SALIDA / f'{p["carpeta"]}.html').write_text(pagina_practica(i, p), encoding="utf-8")
+(SALIDA / "404.html").write_text(pagina_404(), encoding="utf-8")
+if (WEB / "CNAME").exists():
+    shutil.copy(WEB / "CNAME", SALIDA / "CNAME")
+
+# Compatibilidad con la v1.0 del flujo de GitHub, que copia web/index.html
+# a la carpeta publicada: dejamos aquí una copia de la portada.
+shutil.copy(SALIDA / "index.html", WEB / "index.html")
+
+print(f"Generadas {len(practicas) + 2} páginas en {SALIDA}")

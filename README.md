@@ -2,7 +2,7 @@
 
 Resumen corto de las prácticas que voy haciendo en 2º de ASIR. Las tres asignaturas (Seguridad y Alta Disponibilidad, Servicios de Red e Internet y Administración de Sistemas Operativos, con su nombre nuevo) se dan como una sola, así que las prácticas van todas juntas.
 
-No son las prácticas enteras. Cada carpeta tiene un resumen de una página: qué se pedía, qué hice, los comandos o conceptos clave, el resultado y lo que aprendí.
+No son las prácticas enteras. Cada práctica tiene su propia página: cómo funciona, qué hice, los comandos y la configuración clave, los problemas que me encontré y cómo los resolví, cómo lo comprobé, el resultado y lo que aprendí.
 
 > Este repositorio no incluye IPs, contraseñas, claves ni datos personales. Donde hace falta una dirección uso valores genéricos (`IP_DEL_SERVIDOR`, `192.168.X.X`).
 
