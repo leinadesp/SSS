@@ -226,3 +226,11 @@ footer.pie {
   .barra, .lateral, .copiar, .pasar, .filtro-caja { display: none !important; }
   body { background: #fff; color: #000; }
 }
+
+/* ---------- Diagramas Mermaid ---------- */
+pre.mermaid {
+  background: var(--codigo); border: 1px solid var(--linea); border-radius: var(--radio);
+  padding: 18px; margin: 18px 0; text-align: center; overflow-x: auto; color: transparent;
+}
+pre.mermaid[data-processed] { color: inherit; }
+pre.mermaid svg { max-width: 100%; height: auto; }

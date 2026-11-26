@@ -60,6 +60,19 @@ Si se reinstala o clona un servidor, sale `REMOTE HOST IDENTIFICATION HAS CHANGE
 ## Port knocking
 El puerto 22 está cerrado en `ufw`. El demonio `knockd` vigila los paquetes SYN y, si una IP llama a la secuencia secreta en orden, abre el 22 solo para ella durante 30 segundos.
 
+```mermaid
+sequenceDiagram
+    participant C as Cliente
+    participant K as Servidor (knockd + ufw)
+    C->>K: SYN al puerto 1 (cerrado)
+    C->>K: SYN al puerto 2 (cerrado)
+    C->>K: SYN al puerto 3 (cerrado)
+    Note over K: Secuencia correcta: ufw abre el 22 solo para esa IP
+    C->>K: ssh al puerto 22
+    K-->>C: Sesión abierta
+    Note over K: A los 30 s la regla se borra
+```
+
 ```ini
 [abrirSSH]
   sequence      = PUERTO1,PUERTO2,PUERTO3
@@ -79,10 +92,12 @@ knock -v IP_DEL_SERVIDOR PUERTO1 PUERTO2 PUERTO3 && ssh usuario@IP_DEL_SERVIDOR
 - Es **seguridad por ocultación**: la secuencia viaja en claro. Es una capa más, no sustituye a la llave.
 
 ## Túneles
-```text
- Local  -L   PC ══════ túnel ══════▶ servidor ──▶ servicio solo local
- Inverso -R  servidor ◀═══ túnel ═══ PC            (el servidor entra en el cliente)
- Dinámico -D PC (proxy SOCKS 1080) ═══ túnel ═══▶ servidor ──▶ cualquier destino
+```mermaid
+flowchart LR
+    A1["Local -L<br/>PC: abre un puerto"] ==>|"túnel SSH"| A2["Servidor"] --> A3["Servicio que solo<br/>escucha en local"]
+    B1["Inverso -R<br/>PC"] ==>|"túnel SSH"| B2["Servidor<br/>abre un puerto"]
+    B2 -.->|"el tráfico vuelve al PC"| B1
+    C1["Dinámico -D<br/>PC: proxy SOCKS 1080"] ==>|"túnel SSH"| C2["Servidor"] --> C3["Cualquier destino"]
 ```
 
 | Túnel | Opción | Para qué |
@@ -107,6 +122,18 @@ Un servidor SSH con el 22 cerrado que solo se abre con la secuencia correcta, co
 - Cerrar un puerto no siempre basta: otro servicio puede seguir accesible por otra vía.
 - Los túneles son la forma más sencilla de llegar a servicios sin exponerlos.
 - Para cambiar el puerto o la IP de escucha hay que abrir el cortafuegos **antes**, o te quedas fuera.
+
+## Preguntas que pueden salir
+| Pregunta | Respuesta corta |
+|---|---|
+| ¿Por qué los cambios van en `sshd_config.d` y no en el fichero principal? | El principal incluye ese directorio al principio y vale la primera aparición de cada opción. Así el original queda intacto. |
+| ¿Qué diferencia hay entre túnel local y remoto? | En el local el puerto se abre en el cliente y el destino se resuelve desde el servidor. En el remoto el puerto se abre en el servidor y el destino se resuelve desde el cliente. |
+| ¿Por qué `-f -N`? | `-f` lo manda a segundo plano; `-N` evita abrir una shell o ejecutar un comando: solo hace el reenvío. |
+| ¿Qué es el port knocking y qué limitación tiene? | Un demonio abre el puerto para una IP al recibir una secuencia de paquetes a puertos cerrados. La secuencia viaja en claro: es ocultación y no sustituye a la llave. |
+| ¿Qué pasa si se regeneran las claves de host? | Los clientes ven `REMOTE HOST IDENTIFICATION HAS CHANGED`. Se verifica la huella por otro canal y se borra la entrada con `ssh-keygen -R`. |
+| ¿Por qué se reenvía el agente con `-A` y qué riesgo tiene? | Para autenticarse en el siguiente salto sin copiar la clave. Mientras dura la sesión, root en el servidor podría usar el agente: solo con servidores de confianza. |
+| ¿Para qué sirve `AllowTcpForwarding no` en un `Match`? | Para quitar los túneles a un usuario concreto, porque son una forma de saltarse el cortafuegos. |
+| ¿Cómo se desactiva el acceso por contraseña? | `PasswordAuthentication no` y `KbdInteractiveAuthentication no`, tras dejar una llave para el administrador y comprobar con `sshd -t`. |
 
 ## Fuentes
 - [sshd_config (OpenSSH)](https://man.openbsd.org/sshd_config) · [knockd](https://linux.die.net/man/1/knockd) · [ssh-agent](https://man.openbsd.org/ssh-agent)

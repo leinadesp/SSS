@@ -5,14 +5,13 @@
 Contratar un servidor privado virtual a otro proveedor, prepararlo con SSH por llave y Docker, desplegar servicios con Compose y asociarle un dominio propio.
 
 ## Cómo funciona
-```text
- trixieando.online ──DNS (registro A)──▶ IP pública del VPS
-                                             │
-                           ┌─────────────────┼──────────────────┐
-                           ▼                 ▼                  ▼
-                     :8081 nginx        :8080 Nextcloud     :3001 Uptime Kuma
-                     (docker run)       (Compose, con        (Compose, datos
-                                         PostgreSQL interno)  en volumen)
+```mermaid
+flowchart LR
+    DNS["trixieando.online<br/>registro A"] --> IP["IP pública del VPS"]
+    IP --> N["nginx :8081<br/>docker run"]
+    IP --> NC["Nextcloud :8080<br/>Compose"]
+    IP --> UK["Uptime Kuma :3001<br/>Compose"]
+    NC --> PG[("PostgreSQL<br/>sin puerto publicado")]
 ```
 
 Un **registro A** relaciona un nombre con una IPv4. El **TTL** es el tiempo que los resolvedores guardan la respuesta: cuanto más bajo, antes se nota un cambio.
@@ -68,6 +67,18 @@ Dos aplicaciones accesibles por el dominio y por el puerto de cada una, con dato
 - Los datos viven en volúmenes: `down` los conserva y `down -v` no.
 - Un dominio con renovación manual evita cobros por sorpresa.
 - Los cambios de DNS se comprueban con más de un resolvedor.
+
+## Preguntas que pueden salir
+| Pregunta | Respuesta corta |
+|---|---|
+| ¿Qué es un VPS? | Un servidor virtual privado en la nube: una máquina con su propia IP pública, que se administra por SSH. |
+| ¿Qué IP tiene el contenedor nginx y por qué no se ve desde fuera? | Una interna de la red `bridge` de Docker. Se llega por la IP pública y el puerto publicado. |
+| ¿Qué hace `-p 8081:80`? | Publica el puerto 80 del contenedor en el 8081 del servidor. |
+| ¿Diferencia entre `docker compose down` y `down -v`? | `down` conserva los volúmenes y `down -v` los borra, con pérdida de datos. |
+| ¿Por qué PostgreSQL no tiene puerto publicado? | Solo lo usa Nextcloud, dentro de la red interna de su stack. |
+| ¿Qué es `trusted_domains` en Nextcloud? | La lista de nombres con los que se puede acceder. Sin el dominio, Nextcloud rechaza el acceso. |
+| ¿Qué es un registro A y qué es el TTL? | El registro A asocia un nombre con una IPv4. El TTL es el tiempo que los resolvedores guardan la respuesta en caché. |
+| ¿Qué hace Uptime Kuma? | Monitoriza webs y servicios cada cierto tiempo y avisa si caen. |
 
 ## Fuentes
 - [Nextcloud en Docker](https://hub.docker.com/_/nextcloud) · [Uptime Kuma](https://github.com/louislam/uptime-kuma) · [Docker Compose](https://docs.docker.com/compose/)

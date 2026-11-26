@@ -5,18 +5,18 @@
 Que una máquina, tras cada arranque, deje un informe de si el apagado anterior fue limpio o una caída, y avise por Discord cuando fue una caída.
 
 ## Cómo funciona
-```text
- arranque ──▶ systemd ──▶ post-reboot-check.service (oneshot)
-                              │
-                              ▼
-                     reporte-reinicio.sh
-                              │  lee el diario del arranque anterior (journalctl -b -1)
-                              ▼
-            ¿hay mensajes de apagado ordenado?
-              sí ──▶ LIMPIO       no ──▶ CAÍDA SUCIA       sin datos ──▶ DESCONOCIDO
-                              │
-                              ▼
-        informe en /var/log  +  si es caída: aviso por webhook a Discord
+```mermaid
+flowchart TD
+    A([Arranque]) --> B["systemd lanza<br/>post-reboot-check.service"]
+    B --> C["reporte-reinicio.sh<br/>lee journalctl -b -1"]
+    C --> E{"¿Hay mensajes de<br/>apagado ordenado?"}
+    E -- sí --> L["LIMPIO"]
+    E -- no --> S["CAÍDA SUCIA"]
+    E -- sin datos --> U["DESCONOCIDO"]
+    L --> I["Informe en /var/log"]
+    S --> I
+    U --> I
+    S --> W["Aviso por webhook a Discord"]
 ```
 
 Un apagado ordenado deja en el diario mensajes de systemd (`Reached target ... Power-Off`, `Journal stopped`). Una caída (corte de luz, bloqueo) corta el registro de golpe, sin esos mensajes. El script busca esas líneas y decide.
@@ -98,6 +98,26 @@ Al simular una caída, el siguiente arranque envía a Discord un aviso con el di
 - Un webhook es una URL que recibe un POST con JSON. Su token es un secreto: va en un fichero con permisos 600, nunca en el código ni en un repositorio.
 - El script solo avisa cuando el servidor **vuelve** a arrancar. Si no arranca, hace falta un monitor externo.
 - En producción se prueba fuera de horas punta y con copia de seguridad.
+
+## Permisos de los archivos
+| Archivo | Permisos | Motivo |
+|---|---|---|
+| `/usr/local/bin/reporte-reinicio*.sh` | 750 | Lo ejecuta root: si otro pudiera editarlo, ejecutaría código como root en cada arranque |
+| `/etc/rc.local` | 755 | Necesita el bit de ejecución o systemd lo ignora |
+| `post-reboot-check.service` | 644 | systemd solo lo lee; una unidad no debe ser ejecutable |
+| `/etc/reporte-reinicio/discord.conf` | 600 | Contiene el token del webhook |
+| `/var/log/post_reboot_diagnostico.log` | 640 | Contiene errores del kernel |
+
+## Preguntas que pueden salir
+| Pregunta | Respuesta corta |
+|---|---|
+| ¿Cómo sabe el script que la caída fue sucia? | Mira el final del diario del arranque anterior (`journalctl -b -1`). Si no están los mensajes de apagado de systemd, el registro se cortó de golpe. |
+| ¿Por qué `oneshot` y no `simple`? | El script hace su tarea y termina. `oneshot` espera a que acabe y comprueba su código de salida. |
+| ¿Qué es un webhook? | Una URL que recibe datos por HTTP, normalmente un POST con JSON. El emisor «empuja» el aviso cuando ocurre el evento, sin que el receptor tenga que preguntar. |
+| ¿Cómo se autentica un webhook de Discord? | Con el token que va dentro de la URL. Se protege con HTTPS y guardando la URL con permisos 600, fuera del script. |
+| ¿Qué códigos devuelve? | 204 enviado sin cuerpo, 400 JSON mal formado, 401 o 403 sin autorización, 404 webhook inexistente y 429 demasiadas peticiones. |
+| ¿Por qué el script termina siempre con `exit 0`? | `rc.local` usa `sh -e` y un fallo del informe no debe romper el arranque. |
+| ¿Por qué el diario tiene que ser persistente? | En memoria se pierde al apagar, y entonces no habría arranque anterior que leer. |
 
 ## Fuentes
 - [Webhooks de Discord](https://discord.com/developers/docs/resources/webhook) · [systemd.service](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html) · [journalctl](https://www.freedesktop.org/software/systemd/man/latest/journalctl.html)

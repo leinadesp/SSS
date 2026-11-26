@@ -7,13 +7,15 @@ Repasar la red en Linux con dos máquinas de familias distintas (Debian y Rocky)
 ## Cómo funciona
 Hay dos formas de configurar la red, y hay que saber cuál se está usando:
 
-```text
- Volátil (solo en memoria)         Persistente (se guarda en ficheros)
- ─────────────────────────         ───────────────────────────────────
- suite ip  ──▶ se pierde           Debian server   ifupdown        /etc/network/interfaces
-              al reiniciar         Debian          systemd-networkd /etc/systemd/network/*.network
-                                   Rocky 10        NetworkManager   .../system-connections/*.nmconnection
-                                   Ubuntu server   Netplan          /etc/netplan/*.yaml
+```mermaid
+flowchart TB
+    V["Volátil<br/>suite ip"] --> P0["Se pierde<br/>al reiniciar"]
+    subgraph PER["Persistente: lo guarda el gestor de red de cada máquina"]
+        D1["Debian server<br/>ifupdown"] --> F1["/etc/network/interfaces"]
+        D2["Debian<br/>systemd-networkd"] --> F2["/etc/systemd/network/*.network"]
+        R1["Rocky 10<br/>NetworkManager"] --> F3["system-connections/*.nmconnection"]
+        U1["Ubuntu server<br/>Netplan"] --> F4["/etc/netplan/*.yaml"]
+    end
 ```
 
 Cada distribución guarda la red en un sitio distinto. Antes de tocar nada, se mira qué gestor está activo.
@@ -108,6 +110,27 @@ Dos máquinas con red persistente y dos perfiles intercambiables con un solo com
 - `netstat` e `ifconfig` son del paquete obsoleto `net-tools`; se sustituyen por `ss` e `ip`.
 - Un cortafuegos se prueba siempre con un servicio real, y antes de activar ufw se permite el SSH.
 - Con plantillas y clones se evita repetir instalaciones, pero cada clon necesita identidad propia.
+
+## Otras pruebas del repaso
+- **`sudo` de dos formas:** `usermod -aG sudo usuario` o un fichero en `/etc/sudoers.d/`.
+- **Hora:** `timedatectl set-timezone Asia/Tokyo` y de vuelta a `Europe/Madrid`; `timedatectl` para comprobar.
+- **Logs:** `tail -n 15 /var/log/dpkg.log` (`-f` para seguirlo en vivo).
+- **Búsqueda:** `which`, `find /etc -name "resolv.conf"`, `dpkg -s sudo`, `apt list --installed | grep -i x`.
+- **Diagnóstico de red:** `traceroute`, `tcpdump -i ens33 -c 5 -w captura.pcap`, `nmap -sV`, `iftop`, `dig +short`, `ethtool`, `ip route get destino`.
+- **Actualizar Debian 12 a 13:** cambiar `bookworm` por `trixie` en `sources.list`, `apt update && apt full-upgrade -y` y reiniciar.
+- **Servidor a escritorio:** `dnf groupinstall "Server with GUI"` y `systemctl set-default graphical.target`. Antes, una instantánea para poder volver.
+
+## Preguntas que pueden salir
+| Pregunta | Respuesta corta |
+|---|---|
+| ¿Qué diferencia hay entre configuración volátil y persistente? | La volátil (`ip`) vive en memoria y se pierde al reiniciar. La persistente se guarda en ficheros del gestor de red. |
+| ¿Qué gestor de red usa cada máquina? | Debian server: `ifupdown`. Debian con `systemd-networkd`. Rocky y los escritorios: `NetworkManager`. Ubuntu server: Netplan. |
+| ¿Por qué ufw hace DROP y firewalld REJECT? | Con DROP el cliente espera hasta el *timeout*; con REJECT recibe un error inmediato. |
+| ¿Qué se usa en lugar de `ifconfig` y `netstat`? | `ip` y `ss`. Los otros son del paquete obsoleto `net-tools`. |
+| ¿Para qué sirven `/etc/hostname` y `/etc/hosts`? | El primero guarda el nombre del equipo; el segundo es la tabla local de resolución de nombres. |
+| ¿Qué decide si un sistema arranca en texto o en gráfico? | El *target* de systemd: `multi-user.target` es texto y `graphical.target` añade el escritorio. |
+| ¿Por qué un clon completo y no uno enlazado? | Para que la máquina sea independiente de la plantilla y se pueda mover sola. |
+| ¿Para qué sirve `/etc/services`? | Es una tabla informativa nombre a puerto. No decide en qué puerto escucha un servicio. |
 
 ## Fuentes
 - [ufw (Ubuntu)](https://help.ubuntu.com/community/UFW) · [firewalld](https://firewalld.org/documentation/) · [NetworkManager](https://networkmanager.dev/docs/) · [systemd-networkd](https://www.freedesktop.org/software/systemd/man/latest/systemd.network.html)

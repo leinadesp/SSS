@@ -7,14 +7,34 @@ Un mini-CTF de sistemas: montar un servidor **WebDAV** con autenticación, resol
 ## Cómo funciona
 Hay tres equipos. La base de datos vive en un servidor privado que nunca abre un puerto de entrada:
 
-```text
-  PC (cliente)                 Servidor intermedio              Servidor de base de datos
- ┌──────────────┐  túnel -L   ┌──────────────────────┐ túnel -R ┌──────────────────────┐
- │ 127.0.0.1    │ ══════════▶ │ 127.0.0.1:3307       │ ◀═══════ │ 127.0.0.1:3306       │
- │   :3307      │   (SSH 22)  │ (extremo del inverso)│  (sale   │ MariaDB en Docker    │
- │ exorcismo.py │             │ Apache + WebDAV      │   desde  │ publicada solo en    │
- │ DBeaver      │ ══ -D 1080  │ «La Cripta»          │   aquí)  │ el loopback          │
- └──────────────┘   SOCKS5    └──────────────────────┘          └──────────────────────┘
+```mermaid
+flowchart TB
+    subgraph PC["PC (cliente)"]
+        PY["Script de Python<br/>PyMySQL + PySocks"]
+        GUI["DBeaver"]
+        BR["Navegador y cadaver"]
+        LF["127.0.0.1:3307 · :8088 · :1080<br/>ssh -N tunel-bd"]
+    end
+    subgraph V1["Servidor intermedio"]
+        SSHD["sshd :22<br/>único puerto abierto"]
+        EXT["127.0.0.1:3307<br/>extremo del túnel inverso"]
+        APA["Apache + WebDAV<br/>127.0.0.1:80 /cripta"]
+    end
+    subgraph V2["Servidor de la base de datos (red privada)"]
+        SVC["Servicio systemd<br/>ssh -N -R 127.0.0.1:3307:127.0.0.1:3306"]
+        DB[("MariaDB en Docker<br/>127.0.0.1:3306")]
+    end
+    NET{{"Internet"}}
+    PY --> LF
+    GUI --> LF
+    BR --> LF
+    LF -->|"① túnel SSH directo (-L / -D)"| SSHD
+    SVC ==>|"② inicia el túnel inverso (-R), saliente por el 22"| SSHD
+    SSHD --- EXT
+    SSHD --- APA
+    EXT -.->|"③ el tráfico vuelve por el túnel inverso"| SVC
+    SVC --> DB
+    NET -.-x|"3306 cerrado: no hay acceso directo"| DB
 ```
 
 El túnel **inverso** lo inicia el servidor de la base de datos, hacia fuera, y abre un puerto en el intermedio. Por eso no hace falta abrir ningún puerto de entrada en el cortafuegos ni en las listas de la nube.
@@ -112,6 +132,22 @@ La base de datos nunca se expone a Internet y se consulta desde el PC por el tú
 - El control de acceso por método HTTP es una forma sencilla de aplicar el mínimo privilegio.
 - El registro de accesos permite reconstruir qué hizo cada usuario.
 - Un socket SOCKS se puede entregar a una librería de base de datos que no lo trae de serie.
+
+## Preguntas que pueden salir
+| Pregunta | Respuesta corta |
+|---|---|
+| ¿Qué es WebDAV y qué métodos añade a HTTP? | Una extensión de HTTP (RFC 4918) que convierte el servidor en un almacén de ficheros: PROPFIND, PROPPATCH, MKCOL, COPY, MOVE, LOCK y UNLOCK. |
+| ¿Qué comando de `cadaver` lista el remoto y cuál el local? | `ls` el remoto y `lls` el local, sin salir de la sesión. |
+| ¿Qué significa un 423 y cómo se evita? | *Locked*: el recurso tiene un bloqueo y hay que mandar su token en la cabecera `If`. |
+| ¿Por qué la carpeta publicada es de `www-data`? | Porque Apache escribe en disco con ese usuario. Con `root`, los PUT, MKCOL y MOVE darían 403. |
+| ¿Por qué `htpasswd -B` y dónde se guarda el fichero? | Para usar bcrypt, no un hash débil. Fuera del DocumentRoot y con permisos 640 `root:www-data`. |
+| ¿Diferencia entre `<Limit>` y `<LimitExcept>`? | `<Limit>` aplica la regla a los métodos listados; `<LimitExcept>` a todos los demás. |
+| ¿Qué lleva `access.log` y en qué zona horaria? | IP, usuario autenticado, fecha, petición, código y agente. Va en UTC, una hora menos que en España en invierno. |
+| ¿Para qué sirve el túnel inverso aquí? | El servidor de la base de datos está en red privada: inicia una conexión saliente y «saca» el 3306 abriendo un puerto en el intermedio. |
+| ¿Por qué no hace falta abrir puertos de entrada? | La conexión es saliente, desde el servidor de la base de datos por el 22. Solo se necesita el 22 del intermedio. |
+| ¿Qué IP de origen ve MariaDB? | La puerta de enlace de la red de Docker. No ve la IP del PC. |
+| ¿Qué es SOCKS5 y cuándo hace falta PySocks? | Con `-D` no hay un puerto asignado a la base de datos: el script elige el destino y lo resuelve el intermedio. Con `-L` basta PyMySQL. |
+| ¿Por qué DBeaver y no Cyberduck para la base de datos? | Cyberduck transfiere ficheros (SFTP, WebDAV); no habla SQL. |
 
 ## Fuentes
 - [RFC 4918 (WebDAV)](https://datatracker.ietf.org/doc/html/rfc4918) · [Apache mod_dav](https://httpd.apache.org/docs/2.4/mod/mod_dav.html) · [ssh_config](https://man.openbsd.org/ssh_config) · [PyMySQL](https://pymysql.readthedocs.io/)

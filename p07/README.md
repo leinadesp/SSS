@@ -5,16 +5,18 @@
 Desplegar Apache Guacamole con Docker Compose en una instancia de Oracle Cloud y llegar al panel **solo por un túnel SSH**, sin exponer ningún puerto web a Internet.
 
 ## Cómo funciona
-```text
- PC ──ssh -L 8080:127.0.0.1:8080──▶ puerto 22 (único abierto en Internet)
-                                          │
-        Instancia OCI (Ubuntu ARM)        ▼
-       ┌──────────────────────────────────────────────────────────┐
-       │ 127.0.0.1:8080 ─▶ guacamole ─▶ guacd ─▶ destino SSH      │
-       │                      │            │      (otra red Docker)│
-       │                      ▼            └── red «destino»       │
-       │                  postgres             (solo guacd la ve)  │
-       └──────────────────────────────────────────────────────────┘
+```mermaid
+flowchart TB
+    PC["PC"] -->|"ssh -L 8080:127.0.0.1:8080<br/>puerto 22: el único abierto"| SSH["sshd"]
+    subgraph OCI["Instancia OCI (Ubuntu ARM)"]
+        SSH --> W["guacamole<br/>127.0.0.1:8080"]
+        W --> G["guacd"]
+        W --> P[("postgres")]
+        subgraph NR["Red Docker «destino»"]
+            DS["destino-ssh<br/>sin puertos publicados"]
+        end
+        G -->|"SSH :2222"| DS
+    end
 ```
 
 Tres servicios: `guacd` (habla SSH con el destino), PostgreSQL (usuarios y conexiones) y la aplicación web. El panel solo escucha en `127.0.0.1`, así que desde fuera no existe: se llega por el puerto 22 con un túnel local.
@@ -83,6 +85,16 @@ Un Guacamole accesible solo a través del puerto 22 del servidor, con un destino
 - Cada servicio debería estar solo en las redes que necesita.
 - Las credenciales van en un `.env` con permisos restringidos, no en el YAML.
 - Hay que comprobar que la imagen tiene soporte para la arquitectura de la máquina.
+
+## Preguntas que pueden salir
+| Pregunta | Respuesta corta |
+|---|---|
+| ¿Por qué Guacamole publica `127.0.0.1:8080` y no `8080`? | Para que solo sea accesible desde el propio servidor. Docker se salta el cortafuegos del equipo al publicar en `0.0.0.0`. |
+| ¿Qué es `localhost` en `localhost:8080` del navegador? | Tu propio PC, donde el proceso `ssh` abre el puerto. El `127.0.0.1` del túnel es el del servidor. |
+| ¿Por qué se fija la versión de la imagen? | La `latest` era para x86 y la instancia es ARM: daba `exec format error`. |
+| ¿Por qué hace falta `down -v` para repetir el esquema? | PostgreSQL solo ejecuta el contenido de `initdb` al crear un volumen vacío. |
+| ¿Quién abre la conexión SSH al destino? | `guacd`, no el contenedor web. Por eso es el único conectado a las dos redes. |
+| ¿Por qué las credenciales van en un `.env`? | Para no dejar usuarios ni contraseñas por defecto en el YAML, y limitarlas con permisos 600. |
 
 ## Fuentes
 - [Guacamole en Docker](https://guacamole.apache.org/doc/gug/guacamole-docker.html) · [Docker Compose](https://docs.docker.com/compose/) · [Docker y cortafuegos](https://docs.docker.com/engine/network/packet-filtering-firewalls/)

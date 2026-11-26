@@ -2,7 +2,7 @@
 
 Resumen corto de las prácticas que voy haciendo en 2º de ASIR. Las tres asignaturas (Seguridad y Alta Disponibilidad, Servicios de Red e Internet y Administración de Sistemas Operativos, con su nombre nuevo) se dan como una sola, así que las prácticas van todas juntas.
 
-No son las prácticas enteras. Cada práctica tiene su propia página: cómo funciona, qué hice, los comandos y la configuración clave, los problemas que me encontré y cómo los resolví, cómo lo comprobé, el resultado y lo que aprendí.
+No son las prácticas enteras, pero tampoco un resumen de dos líneas. Cada práctica tiene su propia página con un diagrama de cómo funciona, lo que hice, los comandos y la configuración clave, los problemas que me encontré y cómo los resolví, cómo lo comprobé, el resultado, lo que aprendí y las preguntas que pueden salir.
 
 > Este repositorio no incluye IPs, contraseñas, claves ni datos personales. Donde hace falta una dirección uso valores genéricos (`IP_DEL_SERVIDOR`, `192.168.X.X`).
 
@@ -22,6 +22,15 @@ No son las prácticas enteras. Cada práctica tiene su propia página: cómo fun
 | P10 | [VPS en la nube y dominio](p10/README.md) | VPS de otro proveedor, Docker, Nextcloud, Uptime Kuma y un dominio propio |
 | P11 | [El misterio de la Cripta Digital](p11/README.md) | Mini-CTF: servidor WebDAV con retos y base de datos alcanzada con túneles SSH |
 | P12 | [SRI & SAD, qué bonita unión](p12/README.md) | _En curso_ |
+
+## Material de apoyo
+
+Dos páginas que juntan lo que se repite en varias prácticas.
+
+| Tema | De qué trata |
+|---|---|
+| [Túneles SSH](extras/tuneles/README.md) | Túnel local, remoto y dinámico, sus parámetros y cómo dejarlos funcionando |
+| [Aplicar cambios sin reiniciar](extras/cambios/README.md) | Cómo se aplica y dónde se guarda cada configuración de las prácticas |
 
 ## Enlaces importantes
 

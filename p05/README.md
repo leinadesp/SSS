@@ -7,13 +7,12 @@ Instalar a mano Apache Guacamole, una pasarela para llegar por el navegador a ot
 ## Cómo funciona
 Guacamole es una pasarela «sin cliente»: no hay que instalar nada en el PC, basta un navegador. Se parece a un túnel SSH porque da acceso a servicios internos por un único punto de entrada.
 
-```text
- Navegador ──▶ Tomcat 10 ──────────▶ guacd ──────────▶ equipo de destino
-              (aplicación web,        (traduce SSH, RDP    (SSH / RDP / VNC)
-               puerto 8080)            o VNC; 4822 local)
-                   │
-                   ▼
-              MariaDB (extensión JDBC): usuarios, grupos, conexiones y permisos
+```mermaid
+flowchart LR
+    NAV["Navegador"] --> TC["Tomcat 10<br/>aplicación web :8080"]
+    TC --> GD["guacd :4822<br/>solo local"]
+    GD --> DST["Equipo de destino<br/>SSH · RDP · VNC"]
+    TC --> DB[("MariaDB<br/>usuarios, conexiones<br/>y permisos")]
 ```
 
 | Componente | Función | Puerto |
@@ -98,6 +97,16 @@ Un panel web que abre terminales SSH de dos máquinas desde el navegador, y Cock
 - Las dependencias entre versiones (Java, Tomcat, FreeRDP) son lo que más tiempo lleva.
 - Los errores de red entre componentes suelen venir de IPv4 frente a IPv6.
 - Guacamole se parece a un túnel SSH, pero con interfaz y permisos por usuario.
+
+## Preguntas que pueden salir
+| Pregunta | Respuesta corta |
+|---|---|
+| ¿Por qué falló `make install` de `guacd`? | FreeRDP 3 declara obsoleta una función y Guacamole compila con `-Werror`. Se desactivó solo ese aviso como error. |
+| ¿Por qué hay que convertir el WAR con `javax2jakarta`? | Tomcat 10 usa el espacio de nombres `jakarta.*` y Guacamole está compilado con `javax.*`. |
+| ¿Para qué sirve la extensión JDBC? | Para guardar usuarios, grupos, conexiones y permisos en una base de datos en lugar de en un fichero. |
+| ¿Por qué `guacd-hostname: ::1`? | `guacd` escucha en IPv6 y Tomcat resolvía `localhost` a IPv4. |
+| ¿En qué se parece Guacamole a un túnel SSH? | Los dos dan acceso a servicios internos por un único punto de entrada. Guacamole añade interfaz web y permisos por usuario. |
+| ¿Qué diferencia hay entre Guacamole y Cockpit? | Guacamole sirve para llegar a muchas máquinas desde un punto; Cockpit administra el servidor donde está instalado. |
 
 ## Fuentes
 - [Manual de Apache Guacamole](https://guacamole.apache.org/doc/gug/) · [Cockpit](https://cockpit-project.org/documentation.html)

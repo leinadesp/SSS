@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # =====================================================================
-# build.py  -  Versión 2.0
+# build.py  -  Versión 2.2
 # Genera la web (varias páginas, tema oscuro, sin dependencias externas
 # en el navegador) a partir de los README.md del repositorio:
 #
@@ -24,6 +24,9 @@
 #
 # Historial de cambios:
 #   v1.0 (26-11-2026) Una sola página.
+#   v2.2 (26-11-2026) Enlace a danielcastilla.es en la barra superior.
+#   v2.1 (26-11-2026) Diagramas Mermaid (se dibujan en el navegador) y
+#                     carpeta extras/ para material de apoyo.
 #   v2.0 (26-11-2026) Varias páginas, tema oscuro, menú lateral, filtro,
 #                     botón de copiar y resaltado de código.
 # =====================================================================
@@ -60,11 +63,26 @@ md = markdown.Markdown(
 )
 
 
+MERMAID = re.compile(r"```mermaid\n(.*?)```", re.S)
+
+
 def convertir(texto):
+    # Los diagramas Mermaid se sacan antes de convertir y se devuelven como
+    # <pre class="mermaid">: los dibuja el navegador (assets/mermaid.min.js).
+    bloques = []
+
+    def guarda(m):
+        bloques.append(m.group(1))
+        return f"\n\nMERMAIDBLOQUE{len(bloques) - 1}X\n\n"
+
+    texto = MERMAID.sub(guarda, texto)
     md.reset()
     h = md.convert(texto)
+    for i, b in enumerate(bloques):
+        h = h.replace(f"<p>MERMAIDBLOQUE{i}X</p>", f'<pre class="mermaid">{html.escape(b)}</pre>')
     # enlaces a carpetas del repositorio -> páginas de la web
     h = re.sub(r'href="p(\d\d)/README\.md"', r'href="p\1.html"', h)
+    h = re.sub(r'href="extras/([a-z0-9-]+)/README\.md"', r'href="\1.html"', h)
     # las tablas van dentro de una caja con desplazamiento horizontal
     h = h.replace("<table>", '<div class="tabla"><table>').replace("</table>", "</table></div>")
     return h
@@ -107,6 +125,19 @@ for d in sorted(RAIZ.glob("p[0-9][0-9]")):
         desc=trata.get(d.name, ("", "", ""))[2],
     ))
 
+extras = []
+for d in sorted((RAIZ / "extras").glob("*/README.md")) if (RAIZ / "extras").exists() else []:
+    texto = d.read_text(encoding="utf-8")
+    titulo = re.match(r"# (.*)\n", texto).group(1)
+    et = re.search(r"<!--\s*etiquetas:\s*(.*?)\s*-->", texto)
+    etiquetas = [t.strip() for t in et.group(1).split(",") if t.strip()] if et else []
+    limpio = re.sub(r"<!--.*?-->\n?", "", texto, flags=re.S)
+    cuerpo = convertir(re.sub(r"^# .*\n", "", limpio, count=1))
+    secciones = [(t["id"], t["name"]) for t in md.toc_tokens]
+    ob = re.search(r"\n(?!#)(.+?)\n\n", limpio)
+    extras.append(dict(carpeta=d.parent.name, titulo=titulo, etiquetas=etiquetas, cuerpo=cuerpo,
+                       secciones=secciones, objetivo=re.sub(r"[`*_]", "", ob.group(1)) if ob else ""))
+
 fecha = datetime.date.today().strftime("%d-%m-%Y")
 
 # --- Plantillas -------------------------------------------------------------
@@ -132,13 +163,42 @@ BASE = Template("""<!DOCTYPE html>
   <span class="espacio"></span>
   <a class="enlace" href="index.html">Inicio</a>
   <a class="enlace" href="$repo">GitHub</a>
+  <a class="enlace" href="https://danielcastilla.es">danielcastilla.es</a>
 </header>
 $cuerpo
 <footer class="pie">Resumen de prácticas de SAD, SRI y ADA &middot; 2º de ASIR &middot; generado el $fecha</footer>
-<script src="assets/app.js"></script>
+$scripts<script src="assets/app.js"></script>
 </body>
 </html>
 """)
+
+
+SCRIPT_MERMAID = (
+    '<script src="assets/mermaid.min.js"></script>'
+    '<script>mermaid.initialize({startOnLoad:true,theme:"base",securityLevel:"loose",'
+    'themeVariables:{darkMode:true,background:"#010409",primaryColor:"#1f3a5f",primaryTextColor:"#e6edf3",'
+    'primaryBorderColor:"#58a6ff",lineColor:"#8b949e",secondaryColor:"#161b22",tertiaryColor:"#161b22",'
+    'clusterBkg:"#0d1117",clusterBorder:"#30363d",edgeLabelBackground:"#0d1117",noteBkgColor:"#1c232d",'
+    'noteTextColor:"#e6edf3",actorBkg:"#1f3a5f",actorBorder:"#58a6ff",actorTextColor:"#e6edf3",'
+    'signalColor:"#8b949e",signalTextColor:"#e6edf3",labelBoxBkgColor:"#161b22",labelTextColor:"#e6edf3",'
+    'fontFamily:"system-ui,Segoe UI,Roboto,sans-serif"}});</script>')
+
+
+def scripts_de(cuerpo):
+    return SCRIPT_MERMAID if 'class="mermaid"' in cuerpo else ""
+
+
+def apoyo_lateral(actual):
+    if not extras:
+        return ""
+    li = []
+    for e in extras:
+        cls = ' class="actual"' if e["carpeta"] == actual else ""
+        sub = ""
+        if e["carpeta"] == actual and e["secciones"]:
+            sub = '<ul class="sub">' + "".join(f'<li><a href="#{i}">{esc(n)}</a></li>' for i, n in e["secciones"]) + "</ul>"
+        li.append(f'<li{cls}><a href="{e["carpeta"]}.html"><span class="n">+</span><span>{esc(e["titulo"])}</span></a>{sub}</li>')
+    return "<h4>Material de apoyo</h4><ul>" + "".join(li) + "</ul>"
 
 
 def lateral(actual):
@@ -152,7 +212,7 @@ def lateral(actual):
         li.append(f'<li{cls}><a href="{p["carpeta"]}.html"><span class="n">{p["codigo"]}</span>'
                   f'<span>{esc(p["titulo"])}</span></a>{sub}</li>')
     return ('<nav class="lateral" aria-label="Prácticas"><h4>Prácticas</h4><ul>' + "".join(li) +
-            '</ul><h4>Enlaces</h4><ul><li><a href="index.html#enlaces">Enlaces importantes</a></li>'
+            '</ul>' + apoyo_lateral(actual) + '<h4>Enlaces</h4><ul><li><a href="index.html#enlaces">Enlaces importantes</a></li>'
             '<li><a href="index.html#numeracion">Sobre la numeración</a></li>'
             f'<li><a href="{REPO}">Repositorio</a></li></ul></nav>')
 
@@ -179,7 +239,20 @@ def pagina_practica(i, p):
     desc = (p["objetivo"] or p["desc"])[:200]
     return BASE.safe_substitute(
         titulo=esc(f'{p["codigo"]}. {p["titulo"]} · Prácticas de 2º de ASIR'),
-        descripcion=esc(desc), repo=REPO, cuerpo=cuerpo, fecha=fecha)
+        descripcion=esc(desc), repo=REPO, cuerpo=cuerpo, fecha=fecha, scripts=scripts_de(cuerpo))
+
+
+def pagina_extra(e):
+    etq = "".join(f'<span class="etiqueta">{esc(t)}</span>' for t in e["etiquetas"])
+    cuerpo = (
+        f'<div class="contenedor">{lateral(e["carpeta"])}<main class="contenido">'
+        f'<div class="migas"><a href="index.html">Inicio</a> / Material de apoyo</div>'
+        f'<div class="cabecera-practica"><h1>{esc(e["titulo"])}</h1><div class="etiquetas">{etq}</div></div>{e["cuerpo"]}'
+        f'<p class="enrepo">Fuente: <a href="{REPO}/tree/main/extras/{e["carpeta"]}">carpeta extras/{e["carpeta"]} en GitHub</a></p>'
+        f'</main></div>')
+    return BASE.safe_substitute(
+        titulo=esc(f'{e["titulo"]} · Prácticas de 2º de ASIR'), descripcion=esc(e["objetivo"][:200]),
+        repo=REPO, cuerpo=cuerpo, fecha=fecha, scripts=scripts_de(cuerpo))
 
 
 def tarjetas():
@@ -197,6 +270,8 @@ def tarjetas():
 def portada():
     svg = qr.svg(REPO, modulo=6, borde=2)
     h1 = esc(titulo_sitio).replace("ASIR", "<em>ASIR</em>", 1)
+    apoyo = convertir(otras.get("Material de apoyo", ""))
+    apoyo = apoyo.replace("<h2", '<h2 id="apoyo"', 1)
     enlaces = convertir(otras.get("Enlaces importantes", ""))
     numeracion = convertir(otras.get("Sobre la numeración", ""))
     enlaces = enlaces.replace("<h2", '<h2 id="enlaces"', 1) if 'id="enlaces"' not in enlaces else enlaces
@@ -212,11 +287,11 @@ def portada():
         f'<main class="ancho"><h2 id="practicas">Prácticas</h2>'
         f'<div class="filtro-caja"><input id="filtro" type="search" placeholder="Filtrar: ssh, docker, mariadb…" aria-label="Filtrar prácticas"></div>'
         f'<div class="rejilla">{tarjetas()}</div><p class="vacio">Ninguna práctica coincide con el filtro.</p>'
-        f'{enlaces}{numeracion}</main>')
+        f'{apoyo}{enlaces}{numeracion}</main>')
     return BASE.safe_substitute(
         titulo=esc("Prácticas de 2º de ASIR · SAD, SRI y ADA"),
         descripcion=esc("Resumen de las prácticas de Seguridad y Alta Disponibilidad, Servicios de Red e Internet y Administración de Sistemas Operativos de 2º de ASIR."),
-        repo=REPO, cuerpo=cuerpo, fecha=fecha)
+        repo=REPO, cuerpo=cuerpo, fecha=fecha, scripts=scripts_de(cuerpo))
 
 
 def pagina_404():
@@ -224,7 +299,7 @@ def pagina_404():
               '<p>Puede que la dirección esté mal escrita.</p>'
               '<div class="botones"><a class="boton" href="index.html">Volver al inicio</a></div></main>')
     return BASE.safe_substitute(titulo="Página no encontrada", descripcion="Página no encontrada",
-                                repo=REPO, cuerpo=cuerpo, fecha=fecha)
+                                repo=REPO, cuerpo=cuerpo, fecha=fecha, scripts="")
 
 
 # --- Escritura --------------------------------------------------------------
@@ -242,6 +317,8 @@ except Exception:
 (SALIDA / "index.html").write_text(portada(), encoding="utf-8")
 for i, p in enumerate(practicas):
     (SALIDA / f'{p["carpeta"]}.html').write_text(pagina_practica(i, p), encoding="utf-8")
+for e in extras:
+    (SALIDA / f'{e["carpeta"]}.html').write_text(pagina_extra(e), encoding="utf-8")
 (SALIDA / "404.html").write_text(pagina_404(), encoding="utf-8")
 if (WEB / "CNAME").exists():
     shutil.copy(WEB / "CNAME", SALIDA / "CNAME")
@@ -250,4 +327,4 @@ if (WEB / "CNAME").exists():
 # a la carpeta publicada: dejamos aquí una copia de la portada.
 shutil.copy(SALIDA / "index.html", WEB / "index.html")
 
-print(f"Generadas {len(practicas) + 2} páginas en {SALIDA}")
+print(f"Generadas {len(practicas) + len(extras) + 2} páginas en {SALIDA}")

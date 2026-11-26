@@ -7,22 +7,22 @@ Instalar una base de datos y dejarla segura para producción: menos superficie d
 ## Cómo funciona
 Cada capa reduce un riesgo distinto:
 
-```text
- Cliente ──▶ cortafuegos (ufw) ──▶ TLS (CA propia) ──▶ cuenta usuario@host ──▶ rol ──▶ tabla / vista
-              solo la IP           cifrado y               ed25519,               mínimo      lo estrictamente
-              del cliente          certificado             REQUIRE SSL,           privilegio  necesario
-                                   con la IP (SAN)         contraseña caduca
-                                                                    │
-                                                                    ▼
-                                                          server_audit: cada conexión
-                                                          y cada cambio queda registrado
+```mermaid
+flowchart TB
+    C["Cliente"] --> F["Cortafuegos ufw<br/>solo la IP del cliente"]
+    F --> T["TLS con CA propia<br/>IP en el SAN"]
+    T --> A["Cuenta usuario@host<br/>ed25519 · REQUIRE SSL"]
+    A --> R["Rol con<br/>mínimo privilegio"]
+    R --> D[("Tabla o vista")]
+    D -.-> L["server_audit: cada conexión<br/>y cada cambio queda registrado"]
 ```
 
 Y las copias salen del servidor:
 
-```text
- Máquina de control ──orden SSH──▶ servidor MariaDB ──copia cifrada──▶ servidor externo
- (programa la tarea)               (vuelca, cifra, envía)              (solo recibe; clave limitada)
+```mermaid
+flowchart LR
+    CT["Máquina de control<br/>programa la tarea"] -->|"orden por SSH"| DB["Servidor MariaDB<br/>vuelca, cifra y envía"]
+    DB -->|"copia cifrada<br/>clave SSH con restrict"| EX[("Servidor externo<br/>solo recibe")]
 ```
 
 ## Qué hice
@@ -139,6 +139,22 @@ Una base de datos que solo acepta conexiones cifradas desde los equipos permitid
 - Una copia en el mismo servidor no protege de un fallo de disco ni de un ataque que lo cifre todo.
 - Cada capa (red, cifrado, permisos, auditoría) reduce un riesgo distinto.
 - Nativa para la base principal; Docker para el entorno de apoyo y las pruebas.
+
+## Preguntas que pueden salir
+| Pregunta | Respuesta corta |
+|---|---|
+| ¿Qué es el bastionado? | Reducir la superficie de ataque: cerrar puertos, quitar lo que no se usa y lo que viene por defecto, mínimo privilegio, cifrado y registro de la actividad. |
+| ¿Por qué `root` de MariaDB no tiene contraseña? | Entra por `unix_socket`: solo vale el usuario root del sistema. Su contraseña es `invalid`. |
+| ¿Por qué `ed25519` y no `mysql_native_password`? | `ed25519` usa curva elíptica (equivale a scram-sha-256). El otro guarda un doble SHA-1, equivalente a md5. |
+| ¿Para qué sirve `SET DEFAULT ROLE`? | Para que el rol esté activo al iniciar sesión. Sin él el usuario tiene el rol concedido pero sin permisos efectivos. |
+| ¿Cómo se hace seguridad por fila en MariaDB? | No existe de forma nativa. Se emula con una vista `SQL SECURITY DEFINER` que filtra por `USER()`. |
+| ¿Dónde se ven los accesos fallidos? | En `audit.log` como `FAILED_CONNECT` (1045, 1044, 1142), no en el log de errores. |
+| ¿Qué pasa si cambias de red y no tocas nada? | MariaDB no arranca (`bind-address` con una IP que no existe), el certificado no coincide y la regla de `ufw` no deja pasar al cliente. |
+| ¿Diferencia entre copia incremental y diferencial? | Incremental: cambios desde la copia anterior, y hacen falta todas. Diferencial: cambios desde la última completa, y bastan dos. |
+| ¿Por qué `restic` y no solo `backup.py`? | Deduplica, cifra y comprime, y las instantáneas no necesitan cadenas de copias. `backup.py` es un volcado lógico, portable pero completo cada vez. |
+| ¿Por qué un *timer* de systemd mejor que cron? | Con `Persistent=true` lanza la copia al encender si la máquina estaba apagada, espera la red y registra en el diario. |
+| ¿Qué hace `OPTIMIZE TABLE`? | Reconstruye la tabla y los índices y devuelve el espacio libre. Borrar filas por sí solo no reduce el fichero. |
+| ¿Por qué `innodb_flush_log_at_trx_commit = 1`? | Cada confirmación queda en disco (ACID). Bajarlo acelera, pero se pueden perder transacciones. |
 
 ## Fuentes
 - [Documentación de MariaDB](https://mariadb.com/kb/en/) · [mariadb-backup](https://mariadb.com/kb/en/mariabackup-overview/) · [restic](https://restic.readthedocs.io/) · [Duplicati](https://docs.duplicati.com/)

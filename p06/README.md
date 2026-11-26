@@ -5,14 +5,13 @@
 Montar un entorno de desarrollo con un asistente de IA y crear una API mínima con Flask.
 
 ## Cómo funciona
-```text
- PC de desarrollo                                   Otras máquinas de la red
-┌─────────────────────────────┐   HTTP :5000       ┌────────────────────────┐
-│ VS Code + asistente de IA   │ ◀───────────────── │ curl http://IP_DEL_PC: │
-│ entorno virtual (venv)      │                    │ 5000/api               │
-│   └─ Flask  app.py          │ ─────────────────▶ │ ← JSON o página HTML   │
-└─────────────────────────────┘                    └────────────────────────┘
- rutas:  /  →  texto      /api  →  JSON (saludo y hora)      /info  →  página (Jinja2)
+```mermaid
+flowchart TB
+    subgraph DEV["PC de desarrollo"]
+        VS["VS Code +<br/>asistente de IA"] --> VE["entorno virtual<br/>venv"] --> FL["Flask: app.py<br/>puerto 5000"]
+    end
+    OT["Otra máquina<br/>curl http://IP_DEL_PC:5000/api"] -->|"HTTP"| FL
+    FL -->|"JSON o página HTML"| OT
 ```
 
 El asistente es **agéntico**: lee archivos del proyecto, propone cambios y ejecuta comandos. Se referencia un archivo con `@app.py`.
@@ -85,6 +84,16 @@ Una API que responde en `/`, `/api` (JSON con un saludo y la hora) y `/info` (p�
 - Leer y entender el código que genera la IA antes de ejecutarlo.
 - Que un servidor de desarrollo no es un servidor de producción.
 - Que los problemas con Python en Windows suelen ser de PATH o del alias de la tienda.
+
+## Preguntas que pueden salir
+| Pregunta | Respuesta corta |
+|---|---|
+| ¿Por qué `debug=True` es peligroso en Flask? | Permite ejecutar código desde el navegador si el servidor es accesible por la red. |
+| ¿Qué hace `host="0.0.0.0"`? | Escucha en todas las interfaces, por eso se puede consumir desde otras máquinas. Con `127.0.0.1` solo sería local. |
+| ¿Para qué sirve un entorno virtual? | Instala las librerías solo para el proyecto, sin tocar las del sistema. |
+| ¿Qué diferencia hay entre el modo Auto y el Manual del asistente? | En Auto aplica los cambios directamente; en Manual muestra el cambio y espera a que se acepte o se rechace. |
+| ¿Por qué `curl.exe` y no `curl` en PowerShell? | En PowerShell 5.1 `curl` es un alias de `Invoke-WebRequest`; `curl.exe` es el programa real. |
+| ¿Por qué la página de estado siempre dice «Activo»? | Si el servidor estuviera caído, la página no cargaría. |
 
 ## Fuentes
 - [Documentación de Flask](https://flask.palletsprojects.com/) · [Claude Code](https://docs.claude.com/en/docs/claude-code/overview) · [venv](https://docs.python.org/3/library/venv.html)

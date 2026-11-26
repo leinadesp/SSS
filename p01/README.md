@@ -7,16 +7,15 @@ Preparar un servidor Linux al que solo se pueda entrar por SSH con llave, sin co
 ## Cómo funciona
 Con llaves, la contraseña no viaja nunca. El servidor guarda la parte **pública** de la llave y el usuario demuestra que tiene la **privada** firmando un reto.
 
-```text
-  PC del usuario                               Servidor Debian
- ┌────────────────────┐                       ┌───────────────────────────┐
- │ llave PRIVADA      │  1. «soy el usuario»  │ ~/.ssh/authorized_keys    │
- │ (no sale del PC)   │ ────────────────────▶ │ (llaves PÚBLICAS)         │
- │                    │  2. reto aleatorio    │                           │
- │ firma el reto      │ ◀──────────────────── │ comprueba la firma con    │
- │                    │  3. firma             │ la pública                │
- │                    │ ────────────────────▶ │ y deja entrar             │
- └────────────────────┘                       └───────────────────────────┘
+```mermaid
+sequenceDiagram
+    participant PC as PC del usuario<br/>(llave PRIVADA)
+    participant SRV as Servidor Debian<br/>(authorized_keys con la PÚBLICA)
+    PC->>SRV: 1. «Soy el usuario» y ofrece su llave pública
+    SRV->>PC: 2. Reto aleatorio
+    PC->>SRV: 3. Firma el reto con la llave privada
+    SRV-->>PC: 4. Comprueba la firma con la pública y deja entrar
+    Note over PC,SRV: La contraseña no viaja nunca y la privada no sale del PC
 ```
 
 Si alguien roba el servidor o su disco, solo se lleva llaves públicas, que no sirven para entrar.
@@ -95,6 +94,17 @@ Un servidor al que solo se entra con llave y con PostgreSQL 17 activo, escuchand
 - Los permisos y el propietario de `~/.ssh` importan: si están mal, SSH ignora la llave sin avisar.
 - Se prueba siempre antes de cerrar la puerta.
 - Un servicio de base de datos en local no se expone a la red por defecto.
+
+## Preguntas que pueden salir
+| Pregunta | Respuesta corta |
+|---|---|
+| ¿Por qué la llave privada no se copia al servidor? | Es el secreto que demuestra quién eres. Al servidor solo va la pública, que no sirve para entrar. |
+| ¿Por qué los permisos 700 y 600? | Con `StrictModes`, si `~/.ssh` o `authorized_keys` están más abiertos o no son del usuario, sshd ignora la llave. |
+| ¿Por qué desactivar también `KbdInteractiveAuthentication`? | Por PAM, el servidor podría volver a pedir la contraseña por otra vía. |
+| ¿Qué pasa si quitas las contraseñas sin dejar una llave para el administrador? | Nadie puede entrar por SSH y hay que arreglarlo desde la consola de la máquina. |
+| ¿Qué responde el servidor a quien no tiene llave? | `Permission denied (publickey)`, y ni siquiera pregunta la contraseña. |
+| ¿Cómo se usa la llave desde Bitvise? | Se importa la privada en el *Client Key Manager* y en el perfil se elige el método `publickey`. |
+| ¿Por qué `postgresql.service` aparece como `active (exited)`? | Es un envoltorio; el trabajo lo hace `postgresql@17-main`. |
 
 ## Fuentes
 - [sshd_config (OpenSSH)](https://man.openbsd.org/sshd_config) · [PostgreSQL en Debian](https://wiki.debian.org/PostgreSql)

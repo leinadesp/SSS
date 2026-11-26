@@ -5,13 +5,16 @@
 Llevar a una instancia de Oracle Cloud lo que antes se hacía con máquinas virtuales (acceso, red, instancia, SSH con clave) y desplegar encima un servidor web con Docker y Docker Compose.
 
 ## Cómo funciona
-```text
- Internet ──▶ puerta de enlace de Internet ──▶ subred pública ──▶ instancia (Ubuntu ARM)
-                                                │                    ├─ SSH :22
-                                    lista de seguridad               └─ Docker ─▶ nginx :80
-                                    (solo puertos y orígenes
-                                     que se permiten)
- Todo dentro de una VCN: red virtual privada con su CIDR, subredes, rutas y listas de seguridad
+```mermaid
+flowchart TB
+    I(("Internet")) --> IGW["Puerta de enlace<br/>de Internet"]
+    subgraph VCN["VCN: red virtual privada"]
+        IGW --> SL["Lista de seguridad<br/>filtra puerto y origen"]
+        SL --> SUB["Subred pública"]
+        SUB --> INS["Instancia Ubuntu ARM"]
+        INS --> SSH["SSH :22"]
+        INS --> DK["Docker: nginx :80"]
+    end
 ```
 
 La **VCN** es la red virtual privada de OCI. Una subred es **pública** si su ruta `0.0.0.0/0` sale por la puerta de enlace de Internet. La **lista de seguridad** filtra por puerto y origen: es el primer cortafuegos, antes del de la máquina.
@@ -77,6 +80,17 @@ Un servidor web nginx accesible desde Internet, desplegado con Docker, en una in
 - La capacidad no está garantizada ni en la capa gratuita.
 - Los grupos del usuario se leen al iniciar sesión.
 - `docker run` lanza un contenedor con opciones a mano; Compose describe uno o varios en un YAML versionable.
+
+## Preguntas que pueden salir
+| Pregunta | Respuesta corta |
+|---|---|
+| ¿Por qué la región principal es permanente y cómo se elige? | Contiene el dominio de identidad del arrendamiento. Se elige por latencia, hardware disponible, normativa (UE) y dominios de disponibilidad. |
+| ¿Qué es MFA y qué métodos hay? | Otra prueba además de la contraseña: app móvil, TOTP, SMS o correo, llave FIDO y códigos de recuperación. |
+| ¿Qué es una VCN, una subred pública y una lista de seguridad? | Red virtual privada en OCI. La subred es pública si sus rutas salen por la puerta de enlace de Internet. La lista de seguridad filtra por puerto y origen. |
+| ¿Qué es el fingerprint? | Hash de la clave pública del servidor, para comprobar que es el que dice ser. |
+| ¿Por qué no se pudo crear la segunda instancia? | No hay capacidad Ampere A1 y la región solo tiene un dominio de disponibilidad. Un script la reintenta. |
+| ¿Por qué `usermod -aG docker` no funciona al momento? | Los grupos se leen al iniciar la sesión: hay que salir y volver a entrar. |
+| ¿Qué diferencia hay entre `docker run` y Compose? | `run` lanza un contenedor con opciones a mano. Compose describe uno o varios en un YAML versionable y los gestiona con `up`, `down`, `ps` y `logs`. |
 
 ## Fuentes
 - [Oracle Cloud Always Free](https://www.oracle.com/cloud/free/) · [Docker Engine en Ubuntu](https://docs.docker.com/engine/install/ubuntu/) · [Docker Compose](https://docs.docker.com/compose/)
