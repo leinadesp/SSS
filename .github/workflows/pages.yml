@@ -25,14 +25,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install markdown
+      - run: pip install markdown pygments
       - name: Generar la web
         run: python3 web/build.py --repo https://github.com/${{ github.repository }}
-      - name: Preparar la carpeta a publicar
-        run: |
-          mkdir -p _sitio
-          cp web/index.html _sitio/index.html
-          cp web/CNAME _sitio/CNAME
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _sitio
