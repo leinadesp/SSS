@@ -1,14 +1,14 @@
 # P12. SRI & SAD, qué bonita unión
 <!-- etiquetas: Docker, Compose, Nginx Proxy Manager, Let's Encrypt, certbot, Apache, nginx, WebDAV, Dockerfile, Docker Hub, osTicket, Uptime Kuma -->
 
-> **Estado:** práctica en curso. Están hechos los puntos 1 al 15; falta el cierre final (ver el final de la página).
+> **Estado:** práctica terminada a falta de un par de detalles de cierre (ver el final de la página). Están hechos todos los puntos, del 1 al 15.
 
 ## Objetivo
 Unir las dos asignaturas. En **SRI** se publican servicios con nombre de dominio, certificado y proxy inverso; en **SAD** se asegura lo que se publica y se aprende a empaquetarlo en Docker. La práctica va de lo clásico a lo moderno:
 
 1. Servicio web **on-premise** (instalado con `apt`) con certificado y proxy inverso.
 2. WebDAV sobre ese mismo Apache, detrás del proxy.
-3. Docker a fondo: volúmenes, comandos, Dockerfile propio, Docker Hub, puertos y Compose.
+3. Docker a fondo: volúmenes, comandos, Dockerfile propio, Docker Hub, puertos, Compose y el direccionamiento de la red `bridge`.
 4. Todo **dockerizado**: Nginx Proxy Manager delante de Uptime Kuma y osTicket, con otro dominio.
 5. Ejercicio adicional: Dockerfiles de Debian + PHP y de un LAMP completo.
 
@@ -59,11 +59,12 @@ La idea clave: **los servicios no publican ningún puerto en el servidor**. La b
 3. **Reload frente a restart** en Apache, demostrado con el PID y con un error de sintaxis a propósito.
 4. **Punto 4, WebDAV:** Apache con `dav` y `dav_fs` en el 8889, usuario con bcrypt, publicado por nginx en la ruta `/crypta`.
 5. **Punto 5:** comprobar los puertos con `ss` y parar y deshabilitar nginx y Apache para liberar el 80 y el 443.
-6. **Puntos 6 y 7:** volúmenes y bind mounts, y 19 comandos de la CLI de Docker.
+6. **Puntos 6 y 7:** volúmenes y bind mounts (con `docker run` y con Compose), y 19 comandos de la CLI de Docker.
 7. **Puntos 8, 9 y 10:** Dockerfile propio, publicación en Docker Hub, `EXPOSE` frente a publicar puertos y despliegue con Compose.
-8. **Punto 12:** dominio `trixieando.es` con tres subdominios, stacks de npm, Uptime Kuma y osTicket, hosts con SSL en npm y cierre del puerto 81.
-9. **Punto 14 (investigación):** certificados comodín y qué pasa con el DNS de Nominalia.
-10. **Punto 15:** tres Dockerfiles extra (Apache + PHP, servidor integrado de PHP y un LAMP en un solo contenedor).
+8. **Punto 11:** cómo cambiar el direccionamiento de la red `bridge` (global con `daemon.json` o con una red propia, que sí probé).
+9. **Punto 12:** dominio `trixieando.es` con tres subdominios, stacks de npm, Uptime Kuma y osTicket, hosts con SSL en npm, cierre del puerto 81 y recorrido de un ticket.
+10. **Punto 14 (investigación):** certificados comodín y qué pasa con el DNS de Nominalia.
+11. **Punto 15:** tres Dockerfiles extra (Apache + PHP, servidor integrado de PHP y un LAMP en un solo contenedor).
 
 ## Comandos y configuración clave
 
@@ -138,6 +139,24 @@ La ruta pública y la interna son **la misma** (`/crypta`). Si nginx la reescrib
 | Contenido inicial | Docker copia el de la imagen si está vacío | Lo del servidor oculta lo de la imagen |
 | Para qué | Datos de la aplicación | Configuración y ficheros que se editan a mano |
 
+
+El mismo caso con **Docker Compose** (ejemplo C, en `/stacks/p6-compose`): dos servicios, uno con bind mount de solo lectura y otro con un volumen con nombre.
+
+```yaml
+services:
+  web-bind:
+    image: nginx:alpine
+    ports: ["127.0.0.1:8083:80"]
+    volumes: ["./web:/usr/share/nginx/html:ro"]
+  web-vol:
+    image: nginx:alpine
+    ports: ["127.0.0.1:8085:80"]
+    volumes: ["p6c-datos:/usr/share/nginx/html"]
+volumes:
+  p6c-datos:
+```
+Compose antepone el nombre de la carpeta, así que el volumen se llama `p6-compose_p6c-datos`. `docker compose down` borra contenedores y red, pero **no los volúmenes** (solo con `-v`), y por eso el dato sigue ahí al volver a levantar.
+
 ### Dockerfile propio
 Imagen `leinadesp/web-propia` (nginx sobre Alpine) con una instrucción de cada tipo:
 
@@ -170,6 +189,25 @@ docker push leinadesp/web-propia:1.0
 | `-p 127.0.0.1:8085:80` | Accesible solo desde el propio servidor |
 | `-P` o `-p 8085:80` | Puerto aleatorio o fijo en **todas** las interfaces, y Docker se salta `ufw` |
 
+### Direccionamiento de la red bridge (punto 11)
+Por defecto, la red `bridge` (la interfaz `docker0`) usa **172.17.0.0/16** con puerta de enlace 172.17.0.1. Hay dos formas de cambiarlo:
+
+| | Opción 1: global | Opción 2: red propia |
+|---|---|---|
+| Cómo | Clave `bip` en `/etc/docker/daemon.json` y `systemctl restart docker` | `docker network create --subnet ... --gateway ...` (o `ipam` en Compose) |
+| Efecto | Cambia la red por defecto de todo Docker | Solo los contenedores que se conecten a ella |
+| Reinicio | Sí: los contenedores se paran y vuelven los que tengan `restart` | No |
+| En esta práctica | Solo explicada (el servidor tiene servicios en marcha) | Probada de verdad |
+
+```bash
+# Opción 1 (daemon.json):  { "bip": "172.30.0.1/24" }
+# Opción 2
+docker network create --driver bridge --subnet 172.31.0.0/24 --gateway 172.31.0.1 red-propia
+docker run -d --name prueba-red --network red-propia nginx
+docker inspect prueba-red --format "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}"
+```
+Con `bip`, los contenedores que ya existían conservan su dirección hasta que se recrean, y la subred nueva no debe chocar con ninguna red del servidor ni con una VPN. `default-address-pools` solo afecta a las redes nuevas, no a la `bridge` por defecto.
+
 ### Compose de npm
 ```yaml
 services:
@@ -190,6 +228,8 @@ Host de ejemplo en npm: `ukuma.trixieando.es` → http, contenedor `ukuma`, puer
 location = / { return 301 https://$host/scp/; }
 ```
 
+**Recorrido de un ticket de osTicket (con datos de prueba):** el cliente abre el ticket en `/open.php`; el agente lo ve en `/scp` con su estado, prioridad, departamento y SLA, lo responde con *Post Reply* y lo cierra (*Closed*). En *Source* sale una IP interna de Docker y no la del cliente, porque las peticiones llegan a osTicket a través de npm. La consulta del cliente por *Check Ticket Status* manda un enlace por correo, y **como el correo no está configurado, esa parte no se puede comprobar**.
+
 Las contraseñas de la base de datos de osTicket se generan con `openssl rand -hex 16`, van en un `.env` con `chmod 600` y no se escriben a mano.
 
 ## Los stacks de la práctica
@@ -200,6 +240,7 @@ Las contraseñas de la base de datos de osTicket se generan con `openssl rand -h
 | ukuma (Uptime Kuma 2) | `/stacks/ukuma` | `https://ukuma.trixieando.es` |
 | osticket (+ MariaDB) | `/stacks/osticket` | `https://ostickets.trixieando.es` |
 | dockerfile | `/stacks/dockerfile` | Compose con `web-propia`, solo en `127.0.0.1:8086` |
+| p6-compose | `/stacks/p6-compose` | Ejemplo C del punto 6, en `127.0.0.1:8083` y `:8085` |
 | lamp | imagen `leinadesp/lamp` | `127.0.0.1:8087`, se ve con un túnel SSH |
 
 ## Problemas y soluciones
@@ -212,6 +253,7 @@ Las contraseñas de la base de datos de osTicket se generan con `openssl rand -h
 - **Puertos 80 y 443 ocupados al desplegar npm:** paré y deshabilité nginx y Apache sin desinstalarlos. Para el punto 4 hay que pararlos al revés y volver a levantar npm después.
 - **Imagen de osTicket sin mantenimiento:** el repositorio se archivó en mayo de 2026. Vale para la práctica, pero en producción habría que elegir otra.
 - **Contraseña por defecto de osTicket:** se cambia en el primer acceso.
+- **Correo de osTicket sin configurar:** el ticket se abre, se ve, se responde y se cierra, pero no llegan avisos por correo.
 
 ## Cómo lo comprobé
 - **Puertos:** `ss -tlnp` muestra nginx en 80 y 443 y Apache en `127.0.0.1:8888`.
@@ -247,11 +289,13 @@ Dos formas de publicar el mismo tipo de servicio, comparadas en la práctica: a 
 - **¿Por qué `-p 127.0.0.1:8085:80`?** Para que no sea accesible desde Internet.
 - **¿Qué es un Proxy Host de npm?** Una regla: peticiones para este nombre, reenviadas a este contenedor y puerto.
 - **¿Por qué el puerto 81 se cierra al final?** Porque es el panel por HTTP sin cifrar; se publica antes con su propio subdominio y certificado.
+- **¿Cómo se cambia la subred de la red bridge por defecto?** Con la clave `bip` de `/etc/docker/daemon.json` y reiniciando Docker; afecta a todo. Sin tocar Docker: una red propia con `--subnet` y `--gateway`.
+- **¿Qué hace `docker compose down` con los volúmenes?** Borra contenedores y red, pero no los volúmenes; solo `down -v` los borra.
 - **¿Se puede tener un certificado comodín con Nominalia?** Hace falta el reto DNS-01 y una API de DNS; Nominalia no figura entre los proveedores de npm. Alternativas: mover el DNS a un proveedor con API (como Cloudflare), usar ACME-DNS con un CNAME o hacerlo a mano cada 90 días.
 - **¿Por qué no meter las contraseñas en la imagen?** Porque la imagen es pública y se leen con `docker history`; se pasan con `-e` al crear el contenedor.
 
 ## Pendiente
-Esta página resume lo avanzado hasta ahora. Falta terminar la práctica y repasar el resultado final de los últimos puntos; cuando esté, se actualizará aquí.
+La práctica está hecha; faltan un par de detalles de cierre que se añadirán aquí cuando estén. Lo único que no se ha podido comprobar es el aviso por correo de osTicket, porque el correo no está configurado.
 
 ## Fuentes
 - [Let's Encrypt: tipos de reto (HTTP-01 y DNS-01)](https://letsencrypt.org/docs/challenge-types/)

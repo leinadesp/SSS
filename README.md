@@ -21,7 +21,7 @@ No son las prácticas enteras, pero tampoco un resumen de dos líneas. Cada prá
 | P9 | [Docker en instancias OCI](p09/README.md) | Instancia en Oracle Cloud, SSH con clave y servidor web con Docker y Compose |
 | P10 | [VPS en la nube y dominio](p10/README.md) | VPS de otro proveedor, Docker, Nextcloud, Uptime Kuma y un dominio propio |
 | P11 | [El misterio de la Cripta Digital](p11/README.md) | Mini-CTF: servidor WebDAV con retos y base de datos alcanzada con túneles SSH |
-| P12 | [SRI & SAD, qué bonita unión](p12/README.md) | Proxy inverso, certificados, WebDAV, Docker a fondo, npm con Uptime Kuma y osTicket (en curso) |
+| P12 | [SRI & SAD, qué bonita unión](p12/README.md) | Proxy inverso, certificados, WebDAV, Docker a fondo, npm con Uptime Kuma y osTicket |
 
 ## Material de apoyo
 
