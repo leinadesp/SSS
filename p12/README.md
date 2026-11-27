@@ -66,6 +66,49 @@ La idea clave: **los servicios no publican ningún puerto en el servidor**. La b
 10. **Punto 14 (investigación):** certificados comodín y qué pasa con el DNS de Nominalia.
 11. **Punto 15:** tres Dockerfiles extra (Apache + PHP, servidor integrado de PHP y un LAMP en un solo contenedor).
 
+## Docker en pocas palabras
+
+**Docker** es una plataforma que ejecuta aplicaciones en **contenedores**: procesos aislados que comparten el núcleo del sistema anfitrión, pero llevan su propio sistema de ficheros, sus dependencias y su red. Una máquina virtual arranca un sistema operativo entero; un contenedor arranca en segundos y gasta mucho menos.
+
+| | Máquina virtual | Contenedor |
+|---|---|---|
+| Qué lleva | Sistema operativo completo con su propio núcleo | Solo la aplicación y sus dependencias; usa el núcleo del anfitrión |
+| Arranque | Minutos | Segundos |
+| Tamaño | Gigas | Megas |
+| Aislamiento | Fuerte (hipervisor) | Menor (comparte núcleo; namespaces y cgroups) |
+
+| Concepto | Qué es |
+|---|---|
+| **Imagen** | Plantilla de solo lectura con la aplicación y sus dependencias. Se construye por **capas** |
+| **Contenedor** | Instancia en ejecución de una imagen (con una capa de escritura encima) |
+| **Dockerfile** | Fichero con las instrucciones para construir una imagen |
+| **Registro** | Almacén de imágenes; el público por defecto es Docker Hub |
+| **Etiqueta (tag)** | Versión de una imagen: `nginx:alpine`, `web-propia:1.0`. Sin etiqueta es `latest` |
+| **Volumen / bind mount** | Datos que sobreviven al contenedor |
+| **Red** | Conexión entre contenedores; en una red definida por el usuario se resuelven por nombre |
+| **Docker Compose** | Describe varios servicios en un YAML y los levanta con un comando |
+| **Docker Engine** | El servicio (`dockerd`) que construye y ejecuta; `docker` es solo el cliente |
+
+### Qué es un Dockerfile y cómo se usa
+Es la receta de una imagen: cada instrucción crea una **capa** (o solo añade metadatos). Se construye con `docker build` desde una carpeta, el **contexto de construcción**, y las capas que no cambian se reutilizan de la **caché**, por eso las instrucciones que cambian menos van arriba.
+
+| Instrucción | Para qué |
+|---|---|
+| `FROM` | Imagen base (siempre la primera) |
+| `RUN` | Ejecuta un comando **al construir** y guarda el resultado como capa |
+| `COPY` / `ADD` | Copia ficheros al contexto de la imagen. `ADD` además descomprime y admite URL; se prefiere `COPY` |
+| `WORKDIR` | Directorio de trabajo para lo siguiente |
+| `ENV` / `ARG` | Variable de entorno que también existe al ejecutar / variable solo durante la construcción |
+| `EXPOSE` | Documenta el puerto; no lo publica |
+| `CMD` | Comando por defecto **al arrancar el contenedor** (se puede sustituir al hacer `docker run`) |
+| `ENTRYPOINT` | Ejecutable fijo del contenedor; `CMD` pasa a ser sus argumentos por defecto |
+| `HEALTHCHECK` | Comando que Docker repite para saber si el servicio funciona |
+| `LABEL` | Metadatos (autor, versión) |
+| `USER` | Usuario con el que se ejecuta (mejor que `root`) |
+| `VOLUME` | Declara un punto de montaje para datos |
+
+Buenas prácticas: imágenes base pequeñas (`alpine`, `slim`), un proceso por contenedor, juntar los `RUN` de `apt` con `apt-get clean` para no engordar capas, un `.dockerignore` para no copiar ficheros de más y **no guardar contraseñas en la imagen** (se leen con `docker history`).
+
 ## Comandos y configuración clave
 
 ### Certificado y proxy (on-premise)
@@ -232,6 +275,47 @@ location = / { return 301 https://$host/scp/; }
 
 Las contraseñas de la base de datos de osTicket se generan con `openssl rand -hex 16`, van en un `.env` con `chmod 600` y no se escriben a mano.
 
+## Chuleta de comandos de Docker
+
+| Para qué | Comando |
+|---|---|
+| Versión y estado | `docker version`, `docker info` |
+| Bajar una imagen | `docker pull imagen:etiqueta` |
+| Listar imágenes | `docker images` |
+| Construir una imagen | `docker build -t usuario/imagen:1.0 .` |
+| Ver las capas | `docker history imagen` |
+| Crear y arrancar | `docker run -d --name nombre -p 127.0.0.1:8080:80 imagen` |
+| Contenedor temporal | `docker run --rm -it alpine sh` |
+| Listar contenedores | `docker ps` (con `-a`, también los parados) |
+| Registros | `docker logs --tail 20 -f nombre` |
+| Entrar o ejecutar dentro | `docker exec -it nombre sh` |
+| Detalles | `docker inspect nombre` (con `-f` para sacar un campo) |
+| Puertos publicados | `docker port nombre` |
+| Consumo | `docker stats --no-stream` |
+| Parar, arrancar, reiniciar | `docker stop`, `docker start`, `docker restart` |
+| Borrar un contenedor | `docker rm nombre` (con `-f`, aunque esté en marcha) |
+| Borrar una imagen | `docker rmi imagen` |
+| Redes | `docker network create`, `ls`, `connect`, `inspect`, `rm` |
+| Volúmenes | `docker volume create`, `ls`, `inspect`, `rm` |
+| Docker Hub | `docker login`, `docker push`, `docker logout` |
+| Copiar ficheros | `docker cp nombre:/ruta/fichero .` |
+| Limpieza (con cuidado) | `docker system prune`, `docker volume prune` |
+
+**Docker Compose** (desde la carpeta del `docker-compose.yml`):
+
+| Para qué | Comando |
+|---|---|
+| Validar el fichero | `docker compose config -q` |
+| Levantar en segundo plano | `docker compose up -d` |
+| Estado y registros | `docker compose ps`, `docker compose logs -f` |
+| Parar sin borrar | `docker compose stop` |
+| Borrar contenedores y red (no los volúmenes) | `docker compose down` |
+| Borrar también los volúmenes | `docker compose down -v` |
+| Actualizar imágenes | `docker compose pull && docker compose up -d` |
+| Recrear un servicio | `docker compose up -d --force-recreate servicio` |
+
+Antes de cualquier comando de borrado (`rm`, `rmi`, `volume rm`, `prune`, `down -v`), mira con `docker ps -a`, `docker images` y `docker volume ls` qué se va a perder. En un servidor con servicios en marcha, un `prune` descuidado se lleva por delante datos e imágenes.
+
 ## Los stacks de la práctica
 
 | Stack | Carpeta | Cómo se llega |
@@ -279,6 +363,25 @@ Dos formas de publicar el mismo tipo de servicio, comparadas en la práctica: a 
 - Un contenedor, una responsabilidad: el LAMP en un solo contenedor funciona, pero es peor que tres separados.
 
 ## Preguntas que pueden salir
+- **¿Qué es Docker?** Una plataforma que ejecuta aplicaciones en contenedores: procesos aislados que comparten el núcleo del anfitrión pero llevan sus propias dependencias, sistema de ficheros y red.
+- **¿Diferencia entre una máquina virtual y un contenedor?** La VM arranca un sistema operativo completo con su núcleo; el contenedor comparte el del anfitrión, por eso arranca en segundos y pesa megas. A cambio, el aislamiento es menor.
+- **¿Diferencia entre imagen y contenedor?** La imagen es la plantilla de solo lectura; el contenedor es una instancia en ejecución, con una capa de escritura encima. De una imagen salen muchos contenedores.
+- **¿Qué es un Dockerfile?** La receta para construir una imagen: una instrucción por línea, cada una crea una capa o añade metadatos. Se construye con `docker build`.
+- **¿Qué son las capas y la caché?** Cada instrucción que cambia el sistema de ficheros crea una capa. Si no cambia, Docker la reutiliza, por eso lo que menos cambia va arriba.
+- **¿`CMD` o `ENTRYPOINT`?** `CMD` es el comando por defecto y se sustituye al hacer `docker run imagen otro-comando`; `ENTRYPOINT` es el ejecutable fijo y `CMD` pasa a ser sus argumentos.
+- **¿`RUN` o `CMD`?** `RUN` se ejecuta al construir la imagen y deja una capa; `CMD` se ejecuta al arrancar el contenedor.
+- **¿`COPY` o `ADD`?** `ADD` también descomprime y admite URL; se prefiere `COPY` por ser más predecible.
+- **¿`ARG` o `ENV`?** `ARG` solo existe al construir; `ENV` también existe dentro del contenedor en marcha.
+- **¿Qué es Docker Hub?** El registro público de imágenes por defecto. El nombre de usuario forma parte de la imagen (`leinadesp/web-propia`).
+- **¿Qué significa `latest`?** Es la etiqueta por defecto; no tiene por qué ser la última versión, solo es la que se llama así. En producción conviene fijar una versión.
+- **¿Qué hace `docker run -d --name x -p 127.0.0.1:8080:80 imagen`?** Crea y arranca en segundo plano un contenedor llamado `x` y publica su puerto 80 en el 8080 del servidor, solo en local.
+- **¿Qué diferencia hay entre `docker stop` y `docker rm`?** `stop` para el contenedor, que sigue existiendo; `rm` lo borra (y solo si está parado, salvo `-f`).
+- **¿Cómo ver qué ocurre dentro de un contenedor?** `docker logs`, `docker exec -it nombre sh`, `docker inspect` y `docker stats`.
+- **¿Para qué sirve `restart: unless-stopped`?** El contenedor vuelve a arrancar solo con el servidor o si falla, salvo que se haya parado a mano.
+- **¿Qué es `docker compose` y qué ventaja tiene?** Describe varios servicios en un YAML versionable y los levanta con un comando, con una red propia y resolución de nombres.
+- **¿Qué es `HEALTHCHECK`?** Un comando que Docker repite para saber si el servicio responde; el estado pasa de `starting` a `healthy` o `unhealthy`.
+- **¿Por qué no es seguro ejecutar como root dentro del contenedor?** Si alguien escapa del contenedor, lo hace con ese usuario. Se prefiere `USER` con uno sin privilegios.
+- **¿Qué pasa con los datos al borrar un contenedor?** Los de su capa de escritura se pierden; los de un volumen o un bind mount no.
 - **¿Diferencia entre monolito y microservicios?** El monolito se despliega y escala entero; los microservicios, por separado, a costa de más complejidad operativa.
 - **¿Por qué Apache en el 8888 y no en el 80?** Porque el 80 y el 443 son del proxy, y el 80 lo necesita Let's Encrypt.
 - **¿Por qué el certificado va antes que nginx?** Porque nginx necesita los ficheros del certificado para escuchar en el 443.
