@@ -1,7 +1,7 @@
 # P12. SRI & SAD, qué bonita unión
 <!-- etiquetas: Docker, Compose, Nginx Proxy Manager, Let's Encrypt, certbot, Apache, nginx, WebDAV, Dockerfile, Docker Hub, osTicket, Uptime Kuma -->
 
-> **Estado:** práctica terminada a falta de un par de detalles de cierre (ver el final de la página). Están hechos todos los puntos, del 1 al 15.
+> **Estado:** práctica terminada. Están hechos todos los puntos, del 1 al 15, más la publicación con dominio de mis propias imágenes.
 
 ## Objetivo
 Unir las dos asignaturas. En **SRI** se publican servicios con nombre de dominio, certificado y proxy inverso; en **SAD** se asegura lo que se publica y se aprende a empaquetarlo en Docker. La práctica va de lo clásico a lo moderno:
@@ -10,7 +10,7 @@ Unir las dos asignaturas. En **SRI** se publican servicios con nombre de dominio
 2. WebDAV sobre ese mismo Apache, detrás del proxy.
 3. Docker a fondo: volúmenes, comandos, Dockerfile propio, Docker Hub, puertos, Compose y el direccionamiento de la red `bridge`.
 4. Todo **dockerizado**: Nginx Proxy Manager delante de Uptime Kuma y osTicket, con otro dominio.
-5. Ejercicio adicional: Dockerfiles de Debian + PHP y de un LAMP completo.
+5. Ejercicio adicional: Dockerfiles de Debian + PHP y de un LAMP completo, y publicar mis propias imágenes con dominio y HTTPS detrás de npm.
 
 ## Cómo funciona
 Hay dos montajes en el mismo servidor (el VPS `sauron`, Debian 13). El primero, on-premise, se enciende y se apaga para dejar los puertos 80 y 443 al segundo.
@@ -65,6 +65,7 @@ La idea clave: **los servicios no publican ningún puerto en el servidor**. La b
 9. **Punto 12:** dominio `trixieando.es` con tres subdominios, stacks de npm, Uptime Kuma y osTicket, hosts con SSL en npm, cierre del puerto 81 y recorrido de un ticket.
 10. **Punto 14 (investigación):** certificados comodín y qué pasa con el DNS de Nominalia.
 11. **Punto 15:** tres Dockerfiles extra (Apache + PHP, servidor integrado de PHP y un LAMP en un solo contenedor).
+12. **Ejercicios D y E:** empaquetar esta misma web de resúmenes en una imagen y publicarla, junto con `apache-php` y `lamp`, con subdominio y certificado detrás de npm.
 
 ## Docker en pocas palabras
 
@@ -275,6 +276,31 @@ location = / { return 301 https://$host/scp/; }
 
 Las contraseñas de la base de datos de osTicket se generan con `openssl rand -hex 16`, van en un `.env` con `chmod 600` y no se escriben a mano.
 
+### Publicar mis imágenes con dominio (ejercicios D y E)
+Para aprovechar todo lo anterior, la web de resúmenes que estás leyendo se empaquetó en una imagen y se publicó también en el servidor, además de en GitHub Pages. Es una web estática: el script `web/build.py` genera el HTML desde los `README.md` del repositorio y la imagen solo copia el resultado dentro de nginx.
+
+```dockerfile
+FROM nginx:alpine
+LABEL org.opencontainers.image.title="web-resumenes"
+COPY web/ /usr/share/nginx/html/
+EXPOSE 80
+HEALTHCHECK --interval=30s --timeout=3s CMD wget -qO /dev/null http://127.0.0.1/ || exit 1
+```
+```bash
+docker build -t leinadesp/web-resumenes:1.0 -t leinadesp/web-resumenes:latest .
+docker push leinadesp/web-resumenes:1.0 && docker push leinadesp/web-resumenes:latest
+dig +short trixieando.trixieando.es        # antes de crear el host: el DNS ya apunta al servidor
+docker compose up -d                       # ports: ["127.0.0.1:8090:80"]
+docker network connect proxy web-resumenes # para que npm lo encuentre por nombre
+```
+Al subir la imagen, las capas que ya estaban en `web-propia` (la base de nginx) no se vuelven a subir: Docker las reutiliza (*Mounted from*) y solo sube las nuevas.
+
+Luego, en npm, un Proxy Host con el dominio, `http`, destino `web-resumenes:80`, *Block Common Exploits*, *Websockets Support* y, en SSL, certificado nuevo con *Force SSL* y *HTTP/2*. El método es el mismo para `apache-php` y `lamp`: un registro A en Nominalia, `docker network connect proxy ...`, y un host que apunta al **puerto 80 del contenedor** (el 8089 y el 8087 son solo el puerto publicado en local).
+
+> **Aviso:** `docker network connect` se hace a mano y se **pierde si se recrea el contenedor**. Para que sea permanente hay que declarar la red `proxy` como externa en el `docker-compose.yml`, como en los demás stacks del punto 12.
+
+Para actualizar la web: regenerar el sitio con `web/build.py`, reconstruir la imagen con una etiqueta nueva (por ejemplo `1.1`) y repetir `docker compose up -d`.
+
 ## Chuleta de comandos de Docker
 
 | Para qué | Comando |
@@ -325,7 +351,11 @@ Antes de cualquier comando de borrado (`rm`, `rmi`, `volume rm`, `prune`, `down 
 | osticket (+ MariaDB) | `/stacks/osticket` | `https://ostickets.trixieando.es` |
 | dockerfile | `/stacks/dockerfile` | Compose con `web-propia`, solo en `127.0.0.1:8086` |
 | p6-compose | `/stacks/p6-compose` | Ejemplo C del punto 6, en `127.0.0.1:8083` y `:8085` |
-| lamp | imagen `leinadesp/lamp` | `127.0.0.1:8087`, se ve con un túnel SSH |
+| lamp | `/stacks/lamp`, imagen `leinadesp/lamp` | `https://lamp.trixieando.es` |
+| apache-php | `/stacks/apache-php`, imagen `leinadesp/apache-php` | `https://apache.trixieando.es` |
+| web-resumenes | `/stacks/web-resumenes`, imagen `leinadesp/web-resumenes` | `https://trixieando.trixieando.es` |
+| portainer | Portainer, gestión web de Docker | `https://portainer.trixieando.es` |
+| debian-php | `/stacks/debian-php` | Solo local, `127.0.0.1:8088`, con túnel SSH |
 
 ## Problemas y soluciones
 - **Certificado antes que el proxy:** el guion los pide al revés, pero nginx necesita los ficheros del certificado para arrancar con HTTPS. Pedí el certificado primero, con `--standalone`, mientras el 80 estaba libre.
@@ -335,6 +365,7 @@ Antes de cualquier comando de borrado (`rm`, `rmi`, `volume rm`, `prune`, `down 
 - **MOVE en WebDAV:** funciona porque nginx conserva la ruta y la cabecera `Host`.
 - **`docker inspect` sin la IP:** el campo antiguo ya no existe; se lee de `NetworkSettings.Networks`.
 - **Puertos 80 y 443 ocupados al desplegar npm:** paré y deshabilité nginx y Apache sin desinstalarlos. Para el punto 4 hay que pararlos al revés y volver a levantar npm después.
+- **`docker network connect` no es permanente:** conecté a mano `apache-php`, `lamp` y `web-resumenes` a la red `proxy`, y esa conexión se pierde si se recrea el contenedor. Lo correcto es declarar la red como externa en el Compose.
 - **Imagen de osTicket sin mantenimiento:** el repositorio se archivó en mayo de 2026. Vale para la práctica, pero en producción habría que elegir otra.
 - **Contraseña por defecto de osTicket:** se cambia en el primer acceso.
 - **Correo de osTicket sin configurar:** el ticket se abre, se ve, se responde y se cierra, pero no llegan avisos por correo.
@@ -392,13 +423,14 @@ Dos formas de publicar el mismo tipo de servicio, comparadas en la práctica: a 
 - **¿Por qué `-p 127.0.0.1:8085:80`?** Para que no sea accesible desde Internet.
 - **¿Qué es un Proxy Host de npm?** Una regla: peticiones para este nombre, reenviadas a este contenedor y puerto.
 - **¿Por qué el puerto 81 se cierra al final?** Porque es el panel por HTTP sin cifrar; se publica antes con su propio subdominio y certificado.
+- **¿Por qué el host de npm apunta al puerto 80 y no al 8087 o al 8089?** Porque npm llega al contenedor por la red `proxy` y su puerto interno es el 80; el 8087 o el 8089 es solo el puerto publicado en el servidor.
+- **¿Qué pasa con la conexión a la red `proxy` si recreo el contenedor?** Se pierde si se hizo con `docker network connect`. Hay que declarar la red como externa en el Compose.
+- **¿Por qué `docker push` no sube toda la imagen otra vez?** Porque las capas que ya existen en Docker Hub se reutilizan (*Mounted from*) y solo se suben las nuevas.
+- **¿Cómo se actualiza una web empaquetada en una imagen?** Se regenera el contenido, se construye la imagen con una etiqueta nueva y se vuelve a hacer `docker compose up -d`.
 - **¿Cómo se cambia la subred de la red bridge por defecto?** Con la clave `bip` de `/etc/docker/daemon.json` y reiniciando Docker; afecta a todo. Sin tocar Docker: una red propia con `--subnet` y `--gateway`.
 - **¿Qué hace `docker compose down` con los volúmenes?** Borra contenedores y red, pero no los volúmenes; solo `down -v` los borra.
 - **¿Se puede tener un certificado comodín con Nominalia?** Hace falta el reto DNS-01 y una API de DNS; Nominalia no figura entre los proveedores de npm. Alternativas: mover el DNS a un proveedor con API (como Cloudflare), usar ACME-DNS con un CNAME o hacerlo a mano cada 90 días.
 - **¿Por qué no meter las contraseñas en la imagen?** Porque la imagen es pública y se leen con `docker history`; se pasan con `-e` al crear el contenedor.
-
-## Pendiente
-La práctica está hecha; faltan un par de detalles de cierre que se añadirán aquí cuando estén. Lo único que no se ha podido comprobar es el aviso por correo de osTicket, porque el correo no está configurado.
 
 ## Fuentes
 - [Let's Encrypt: tipos de reto (HTTP-01 y DNS-01)](https://letsencrypt.org/docs/challenge-types/)
