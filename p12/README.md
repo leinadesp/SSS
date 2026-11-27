@@ -1,3 +1,268 @@
 # P12. SRI & SAD, qué bonita unión
+<!-- etiquetas: Docker, Compose, Nginx Proxy Manager, Let's Encrypt, certbot, Apache, nginx, WebDAV, Dockerfile, Docker Hub, osTicket, Uptime Kuma -->
 
-_Pendiente de redactar._
+> **Estado:** práctica en curso. Están hechos los puntos 1 al 15; falta el cierre final (ver el final de la página).
+
+## Objetivo
+Unir las dos asignaturas. En **SRI** se publican servicios con nombre de dominio, certificado y proxy inverso; en **SAD** se asegura lo que se publica y se aprende a empaquetarlo en Docker. La práctica va de lo clásico a lo moderno:
+
+1. Servicio web **on-premise** (instalado con `apt`) con certificado y proxy inverso.
+2. WebDAV sobre ese mismo Apache, detrás del proxy.
+3. Docker a fondo: volúmenes, comandos, Dockerfile propio, Docker Hub, puertos y Compose.
+4. Todo **dockerizado**: Nginx Proxy Manager delante de Uptime Kuma y osTicket, con otro dominio.
+5. Ejercicio adicional: Dockerfiles de Debian + PHP y de un LAMP completo.
+
+## Cómo funciona
+Hay dos montajes en el mismo servidor (el VPS `sauron`, Debian 13). El primero, on-premise, se enciende y se apaga para dejar los puertos 80 y 443 al segundo.
+
+**Montaje on-premise (puntos 3 y 4):** nginx es la única entrada. Apache solo escucha en local.
+
+```mermaid
+flowchart TB
+    N["Navegador"]
+    subgraph S["Servidor sauron"]
+        NG["nginx<br/>80 redirige a HTTPS<br/>443 con certificado"]
+        AP["Apache :8888<br/>solo 127.0.0.1"]
+        DV["Apache WebDAV :8889<br/>solo 127.0.0.1"]
+    end
+    N -->|"http o https, sin puertos"| NG
+    NG -->|"proxy_pass /"| AP
+    NG -->|"proxy_pass /crypta"| DV
+    N -.-x|"8888 cerrado desde fuera"| AP
+```
+
+**Montaje dockerizado (punto 12):** solo Nginx Proxy Manager (npm) publica puertos. El resto viven en la red de Docker `proxy` y npm los encuentra por el nombre del contenedor.
+
+```mermaid
+flowchart TB
+    N["Navegador"]
+    subgraph S["Servidor sauron"]
+        subgraph P["Red Docker proxy"]
+            NPM["npm<br/>80 y 443"]
+            UK["ukuma :3001"]
+            OS["osticket :80"]
+        end
+        DB[("osticket-db<br/>MariaDB")]
+    end
+    N -->|"HTTPS"| NPM
+    NPM -->|"ukuma.trixieando.es"| UK
+    NPM -->|"ostickets.trixieando.es"| OS
+    NPM -->|"npm.trixieando.es"| NPM
+    OS --- DB
+```
+
+La idea clave: **los servicios no publican ningún puerto en el servidor**. La base de datos de osTicket está en una red interna a la que npm ni siquiera llega.
+
+## Qué hice
+1. **Teoría:** monolitos frente a microservicios y qué es Docker (imagen, contenedor, Dockerfile, registro, volumen, red, Compose).
+2. **Punto 3, on-premise:** dominio `trixieando.com` con registro A hacia el servidor, Apache en el 8888, certificado con **certbot**, nginx como proxy inverso, renovación automática y Apache limitado a `127.0.0.1`.
+3. **Reload frente a restart** en Apache, demostrado con el PID y con un error de sintaxis a propósito.
+4. **Punto 4, WebDAV:** Apache con `dav` y `dav_fs` en el 8889, usuario con bcrypt, publicado por nginx en la ruta `/crypta`.
+5. **Punto 5:** comprobar los puertos con `ss` y parar y deshabilitar nginx y Apache para liberar el 80 y el 443.
+6. **Puntos 6 y 7:** volúmenes y bind mounts, y 19 comandos de la CLI de Docker.
+7. **Puntos 8, 9 y 10:** Dockerfile propio, publicación en Docker Hub, `EXPOSE` frente a publicar puertos y despliegue con Compose.
+8. **Punto 12:** dominio `trixieando.es` con tres subdominios, stacks de npm, Uptime Kuma y osTicket, hosts con SSL en npm y cierre del puerto 81.
+9. **Punto 14 (investigación):** certificados comodín y qué pasa con el DNS de Nominalia.
+10. **Punto 15:** tres Dockerfiles extra (Apache + PHP, servidor integrado de PHP y un LAMP en un solo contenedor).
+
+## Comandos y configuración clave
+
+### Certificado y proxy (on-premise)
+```bash
+# Certificado con el puerto 80 libre; antes una simulación
+certbot certonly --standalone -d trixieando.com --dry-run
+certbot certonly --standalone -d trixieando.com -m TU_CORREO --agree-tos
+
+# Con nginx ocupando el 80, la renovación pasa a webroot
+certbot reconfigure --cert-name trixieando.com \
+  --authenticator webroot --webroot-path /var/www/letsencrypt
+
+# Apache solo en local
+echo "Listen 127.0.0.1:8888" > /etc/apache2/ports.conf
+```
+
+Bloque principal de nginx (el 80 solo redirige y deja pasar el reto de Let's Encrypt):
+
+```nginx
+server {
+  listen 80;
+  server_name trixieando.com;
+  location /.well-known/acme-challenge/ { root /var/www/letsencrypt; }
+  location / { return 301 https://$host$request_uri; }
+}
+server {
+  listen 443 ssl;
+  server_name trixieando.com;
+  ssl_certificate     /etc/letsencrypt/live/trixieando.com/fullchain.pem;
+  ssl_certificate_key /etc/letsencrypt/live/trixieando.com/privkey.pem;
+  location / {
+    proxy_pass https://127.0.0.1:8888;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+  }
+}
+```
+
+### Reload frente a restart
+
+| | `systemctl restart apache2` | `systemctl reload apache2` |
+|---|---|---|
+| Qué hace | Para y arranca de nuevo | Relee la configuración sin parar |
+| Peticiones en curso | Se cortan | Terminan con normalidad |
+| PID principal | Cambia | No cambia |
+| Cuándo | Módulos nuevos y `Listen` nuevos | Sitios, configuraciones y certificados |
+
+Siempre antes: `apache2ctl configtest`. Si falla, no se recarga y el servidor sigue con la configuración anterior.
+
+### WebDAV detrás de nginx
+```bash
+a2enmod dav dav_fs
+htpasswd -B -c /etc/apache2/.htpasswd-webdav USUARIO   # bcrypt
+chown -R www-data: /var/www/webdav/crypta
+```
+```nginx
+location ^~ /crypta {
+  proxy_pass https://127.0.0.1:8889;
+  proxy_set_header Host $host;
+  client_max_body_size 0;      # sin límite de subida
+}
+```
+La ruta pública y la interna son **la misma** (`/crypta`). Si nginx la reescribiese, la cabecera `Destination` de `COPY` y `MOVE` no coincidiría con lo que ve Apache.
+
+### Volúmenes y bind mounts
+
+| | Volumen | Bind mount |
+|---|---|---|
+| Qué es | Almacén que gestiona Docker | Carpeta concreta del servidor |
+| Sintaxis | `-v nombre:/ruta` | `-v /ruta:/ruta[:ro]` |
+| Contenido inicial | Docker copia el de la imagen si está vacío | Lo del servidor oculta lo de la imagen |
+| Para qué | Datos de la aplicación | Configuración y ficheros que se editan a mano |
+
+### Dockerfile propio
+Imagen `leinadesp/web-propia` (nginx sobre Alpine) con una instrucción de cada tipo:
+
+```dockerfile
+FROM nginx:alpine
+ARG VERSION=1.0
+LABEL version="${VERSION}"
+ENV AUTOR=leinadesp
+WORKDIR /usr/share/nginx/html
+COPY web/ .
+RUN echo "${VERSION}" > version.txt
+EXPOSE 80
+HEALTHCHECK --interval=30s CMD wget -qO- http://localhost/ || exit 1
+CMD ["nginx", "-g", "daemon off;"]
+```
+Solo `WORKDIR`, `COPY` y `RUN` crean capas con contenido; el resto son metadatos.
+
+```bash
+docker build -t leinadesp/web-propia:1.0 -t leinadesp/web-propia:latest .
+docker login            # con un token de acceso, no con la contraseña
+docker push leinadesp/web-propia:1.0
+```
+
+### EXPOSE frente a publicar
+`EXPOSE` solo **declara** el puerto en la imagen. Publicar (`-p`, `-P` o `ports:` en Compose) es lo que lo abre en el servidor.
+
+| Caso | Resultado |
+|---|---|
+| Sin `-p` | Solo se llega por la IP interna del contenedor |
+| `-p 127.0.0.1:8085:80` | Accesible solo desde el propio servidor |
+| `-P` o `-p 8085:80` | Puerto aleatorio o fijo en **todas** las interfaces, y Docker se salta `ufw` |
+
+### Compose de npm
+```yaml
+services:
+  npm:
+    image: jc21/nginx-proxy-manager:latest
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]      # el 81 se quita al terminar
+    volumes: [./data:/data, ./letsencrypt:/etc/letsencrypt]
+    networks: [proxy]
+networks:
+  proxy:
+    external: true                   # docker network create proxy
+```
+
+Host de ejemplo en npm: `ukuma.trixieando.es` → http, contenedor `ukuma`, puerto 3001, con WebSockets, Force SSL y HTTP/2. La raíz de osTicket se lleva al panel de agentes con una configuración avanzada:
+
+```nginx
+location = / { return 301 https://$host/scp/; }
+```
+
+Las contraseñas de la base de datos de osTicket se generan con `openssl rand -hex 16`, van en un `.env` con `chmod 600` y no se escriben a mano.
+
+## Los stacks de la práctica
+
+| Stack | Carpeta | Cómo se llega |
+|---|---|---|
+| npm | `/stacks/npm` | `https://npm.trixieando.es` |
+| ukuma (Uptime Kuma 2) | `/stacks/ukuma` | `https://ukuma.trixieando.es` |
+| osticket (+ MariaDB) | `/stacks/osticket` | `https://ostickets.trixieando.es` |
+| dockerfile | `/stacks/dockerfile` | Compose con `web-propia`, solo en `127.0.0.1:8086` |
+| lamp | imagen `leinadesp/lamp` | `127.0.0.1:8087`, se ve con un túnel SSH |
+
+## Problemas y soluciones
+- **Certificado antes que el proxy:** el guion los pide al revés, pero nginx necesita los ficheros del certificado para arrancar con HTTPS. Pedí el certificado primero, con `--standalone`, mientras el 80 estaba libre.
+- **Renovación rota por nginx:** `--standalone` necesita el 80 libre y nginx ya lo ocupa. Lo cambié a `--webroot` con `certbot reconfigure` y añadí un *hook* que recarga nginx y Apache tras renovar.
+- **El 8888 seguía abierto desde Internet:** se saltaba el proxy. Lo limité a `127.0.0.1` y lo comprobé desde fuera.
+- **Un `Listen` nuevo no se aplicaba con `reload`:** hizo falta `restart`. Lo anoté en la tabla de reload frente a restart.
+- **MOVE en WebDAV:** funciona porque nginx conserva la ruta y la cabecera `Host`.
+- **`docker inspect` sin la IP:** el campo antiguo ya no existe; se lee de `NetworkSettings.Networks`.
+- **Puertos 80 y 443 ocupados al desplegar npm:** paré y deshabilité nginx y Apache sin desinstalarlos. Para el punto 4 hay que pararlos al revés y volver a levantar npm después.
+- **Imagen de osTicket sin mantenimiento:** el repositorio se archivó en mayo de 2026. Vale para la práctica, pero en producción habría que elegir otra.
+- **Contraseña por defecto de osTicket:** se cambia en el primer acceso.
+
+## Cómo lo comprobé
+- **Puertos:** `ss -tlnp` muestra nginx en 80 y 443 y Apache en `127.0.0.1:8888`.
+- **Desde fuera:** `Test-NetConnection` al 8888 da `False`; al 80 y al 443, `True`.
+- **Redirección y cabeceras:** `curl -I http://dominio` devuelve 301, y `curl -I https://dominio` devuelve 200 con `server: nginx`.
+- **Certificado:** `openssl s_client` muestra Let's Encrypt y las fechas de validez; `certbot renew --dry-run` simula bien.
+- **WebDAV con `curl`:** 401 sin credenciales, 207 al listar, 201 al subir y mover, 204 al borrar.
+- **Reload:** el PID de Apache no cambia con `reload` y sí con `restart`.
+- **Docker:** `docker ps`, `docker port`, `docker inspect` y `docker history` para ver puertos, redes y capas.
+- **Docker Hub:** borrar contenedor e imágenes locales y volver a lanzar; la imagen se descarga sola.
+- **npm:** `nslookup` de los subdominios, host en estado *Online*, candado en el navegador y rechazo de conexión al puerto 81 cerrado.
+
+## Resultado
+Dos formas de publicar el mismo tipo de servicio, comparadas en la práctica: a mano con nginx y certbot, y con npm, que pide y renueva certificados desde su panel. Imágenes propias publicadas en Docker Hub (`web-propia`, `apache-php`, `debian-php` y `lamp`) y servicios de monitorización y tickets con HTTPS.
+
+## Lo aprendido
+- Un proxy inverso no esconde el contenido, solo la forma de llegar a él: una sola entrada, un certificado y los servicios internos solo en local.
+- Publicar un puerto en Docker lo abre en todas las interfaces y se salta `ufw`; conviene fijar siempre `127.0.0.1`.
+- `EXPOSE` documenta; `-p` abre.
+- En una red definida por el usuario los contenedores se encuentran por nombre; en la `bridge` por defecto no.
+- Con Compose todo queda en un fichero y se repite igual en cualquier servidor.
+- Antes de borrar nada en Docker (`prune`, `volume rm`, `down -v`), mirar qué se va a perder.
+- Un contenedor, una responsabilidad: el LAMP en un solo contenedor funciona, pero es peor que tres separados.
+
+## Preguntas que pueden salir
+- **¿Diferencia entre monolito y microservicios?** El monolito se despliega y escala entero; los microservicios, por separado, a costa de más complejidad operativa.
+- **¿Por qué Apache en el 8888 y no en el 80?** Porque el 80 y el 443 son del proxy, y el 80 lo necesita Let's Encrypt.
+- **¿Por qué el certificado va antes que nginx?** Porque nginx necesita los ficheros del certificado para escuchar en el 443.
+- **¿`standalone` o `webroot`?** `standalone` levanta un servidor temporal y necesita el 80 libre; `webroot` deja el fichero de validación en un servidor que ya funciona.
+- **¿`reload` o `restart`?** `reload` relee sin cortar; `restart` para y arranca, y es necesario con módulos o `Listen` nuevos.
+- **¿Volumen o bind mount?** Volumen para datos que gestiona Docker; bind mount para ficheros del servidor que se editan a mano.
+- **¿`EXPOSE` abre el puerto?** No, solo lo declara.
+- **¿Por qué `-p 127.0.0.1:8085:80`?** Para que no sea accesible desde Internet.
+- **¿Qué es un Proxy Host de npm?** Una regla: peticiones para este nombre, reenviadas a este contenedor y puerto.
+- **¿Por qué el puerto 81 se cierra al final?** Porque es el panel por HTTP sin cifrar; se publica antes con su propio subdominio y certificado.
+- **¿Se puede tener un certificado comodín con Nominalia?** Hace falta el reto DNS-01 y una API de DNS; Nominalia no figura entre los proveedores de npm. Alternativas: mover el DNS a un proveedor con API (como Cloudflare), usar ACME-DNS con un CNAME o hacerlo a mano cada 90 días.
+- **¿Por qué no meter las contraseñas en la imagen?** Porque la imagen es pública y se leen con `docker history`; se pasan con `-e` al crear el contenedor.
+
+## Pendiente
+Esta página resume lo avanzado hasta ahora. Falta terminar la práctica y repasar el resultado final de los últimos puntos; cuando esté, se actualizará aquí.
+
+## Fuentes
+- [Let's Encrypt: tipos de reto (HTTP-01 y DNS-01)](https://letsencrypt.org/docs/challenge-types/)
+- [Certbot: documentación y manual de comandos](https://eff-certbot.readthedocs.io/en/stable/man/certbot.html)
+- [NGINX: proxy inverso](https://docs.nginx.com/nginx/admin-guide/web-server/reverse-proxy/)
+- [Apache: `mod_dav`](https://httpd.apache.org/docs/2.4/mod/mod_dav.html)
+- [RFC 4918: WebDAV](https://www.rfc-editor.org/rfc/rfc4918)
+- [Nginx Proxy Manager: instalación](https://nginxproxymanager.com/setup/)
+- [Docker: volúmenes](https://docs.docker.com/engine/storage/volumes/) y [bind mounts](https://docs.docker.com/engine/storage/bind-mounts/)
+- [Docker: publicar puertos](https://docs.docker.com/engine/network/port-publishing/)
+- [Docker: referencia del Dockerfile](https://docs.docker.com/reference/dockerfile/)
+- [Docker Compose: documentación](https://docs.docker.com/compose/)
+- [Uptime Kuma](https://github.com/louislam/uptime-kuma) y [osTicket](https://docs.osticket.com/)
+- Mis imágenes en [Docker Hub](https://hub.docker.com/u/leinadesp)
