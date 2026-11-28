@@ -277,7 +277,10 @@ def portada():
     enlaces = enlaces.replace("<h2", '<h2 id="enlaces"', 1) if 'id="enlaces"' not in enlaces else enlaces
     numeracion = numeracion.replace("<h2", '<h2 id="numeracion"', 1)
     primera = practicas[0]["carpeta"] if practicas else "index"
+    # En la portada no hay lateral fijo: se incluye solo para el menú del móvil
+    menu_movil = lateral("").replace('class="lateral"', 'class="lateral solo-movil"', 1)
     cuerpo = (
+        f'{menu_movil}'
         f'<section class="hero"><div class="hero-int"><div class="texto"><h1>{h1}</h1>'
         f'{convertir(intro_md)}'
         f'<div class="botones"><a class="boton" href="{primera}.html">Empezar por la P1</a>'
