@@ -210,9 +210,13 @@ footer.pie {
   font-size: 13.5px; color: var(--suave);
 }
 
+/* En la portada el menú lateral solo existe en móvil */
+.lateral.solo-movil { display: none; }
+
 /* ---------- Pantallas pequeñas ---------- */
 @media (max-width: 860px) {
   .menu { display: inline-block; }
+  .lateral.solo-movil { display: block; }
   .lateral {
     position: fixed; top: 56px; left: 0; bottom: 0; z-index: 15; width: 290px; height: auto;
     background: var(--fondo); transform: translateX(-102%); transition: transform .2s;
