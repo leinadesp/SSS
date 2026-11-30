@@ -157,6 +157,7 @@ BASE = Template("""<!DOCTYPE html>
 <link rel="stylesheet" href="assets/code.css">
 </head>
 <body>
+<script>try{if(localStorage.getItem("panel")==="1"&&window.matchMedia("(min-width:861px)").matches&&!/(\/|index\.html)$/.test(location.pathname))document.body.classList.add("menu-abierto")}catch(e){}</script>
 <header class="barra">
   <button class="menu" type="button" aria-expanded="false" aria-label="Mostrar u ocultar el panel de prácticas"><span class="icono">&#9776;</span><span class="txt">Prácticas</span></button>
   <a class="marca" href="index.html">ASIR<span>/</span>prácticas</a>
@@ -279,7 +280,7 @@ def portada():
     numeracion = numeracion.replace("<h2", '<h2 id="numeracion"', 1)
     primera = practicas[0]["carpeta"] if practicas else "index"
     # En la portada el panel también existe, como cajón que se abre con el botón
-    menu_movil = lateral("")
+    menu_movil = lateral("").replace('class="lateral"', 'class="lateral flotante"', 1)
     cuerpo = (
         f'{menu_movil}'
         f'<section class="hero"><div class="hero-int"><div class="texto"><h1>{h1}</h1>'
