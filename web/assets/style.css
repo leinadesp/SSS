@@ -49,7 +49,7 @@ a:hover { text-decoration: underline; }
 }
 .barra a.enlace:hover { color: var(--texto); background: var(--panel); text-decoration: none; }
 .menu {
-  display: none; background: none; border: 1px solid var(--linea); color: var(--texto);
+  display: inline-block; background: none; border: 1px solid var(--linea); color: var(--texto);
   border-radius: 8px; padding: 4px 10px; font-size: 18px; cursor: pointer;
 }
 
@@ -212,6 +212,13 @@ footer.pie {
 
 /* En la portada el menú lateral solo existe en móvil */
 .lateral.solo-movil { display: none; }
+
+/* Escritorio: el panel se puede ocultar con el botón (se recuerda la elección) */
+@media (min-width: 861px) {
+  body.lateral-oculto .lateral { display: none; }
+  body.lateral-oculto main.contenido { margin: 0 auto; }
+  body.portada .menu { display: none; }
+}
 
 /* ---------- Pantallas pequeñas ---------- */
 @media (max-width: 860px) {

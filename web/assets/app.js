@@ -1,7 +1,7 @@
 /* =====================================================================
    app.js  -  Versión 1.0
-   Tres detalles: botón «Copiar» en los bloques de código, menú lateral
-   en móvil y filtro de prácticas en la portada. Sin librerías.
+   Cuatro detalles: botón «Copiar» en los bloques de código, menú lateral
+   en móvil, filtro de prácticas en la portada y posición del panel lateral. Sin librerías.
    ===================================================================== */
 (function () {
   // 1) Botón de copiar en cada bloque de código
@@ -27,17 +27,46 @@
     bloque.appendChild(boton);
   });
 
-  // 2) Menú lateral en pantallas pequeñas
+  // 2) Panel lateral: en escritorio se muestra u oculta a voluntad (y se recuerda);
+  //    en pantallas pequeñas es un menú que se despliega
   var menu = document.querySelector(".menu");
+  var enMovil = function () { return window.matchMedia("(max-width: 860px)").matches; };
+  if (document.querySelector(".lateral.solo-movil")) document.body.classList.add("portada");
   if (menu) {
     menu.addEventListener("click", function () {
-      document.body.classList.toggle("menu-abierto");
+      if (enMovil()) {
+        document.body.classList.toggle("menu-abierto");
+      } else {
+        var oculto = document.body.classList.toggle("lateral-oculto");
+        try { localStorage.setItem("panel", oculto ? "0" : "1"); } catch (e) {}
+      }
     });
     document.querySelectorAll(".lateral a").forEach(function (a) {
       a.addEventListener("click", function () {
         document.body.classList.remove("menu-abierto");
       });
     });
+  }
+
+  // 4) El panel lateral conserva su posición al cambiar de práctica
+  //    (cada práctica es una página nueva, así que se guarda el scroll)
+  var lateral = document.querySelector(".lateral");
+  if (lateral) {
+    var CLAVE = "lateral-scroll";
+    var guardar = function () {
+      try { sessionStorage.setItem(CLAVE, String(lateral.scrollTop)); } catch (e) {}
+    };
+    var previo = null;
+    try { previo = sessionStorage.getItem(CLAVE); } catch (e) {}
+    if (previo !== null) {
+      lateral.scrollTop = parseInt(previo, 10) || 0;
+    } else {
+      var actual = lateral.querySelector("li.actual");
+      if (actual) lateral.scrollTop = Math.max(0, actual.offsetTop - 80);
+    }
+    lateral.addEventListener("scroll", guardar, { passive: true });
+    lateral.querySelectorAll("a").forEach(function (a) { a.addEventListener("click", guardar); });
+    window.addEventListener("pagehide", guardar);
   }
 
   // 3) Filtro de la portada
