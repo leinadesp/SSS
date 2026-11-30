@@ -49,19 +49,32 @@ a:hover { text-decoration: underline; }
 }
 .barra a.enlace:hover { color: var(--texto); background: var(--panel); text-decoration: none; }
 .menu {
-  display: inline-block; background: none; border: 1px solid var(--linea); color: var(--texto);
-  border-radius: 8px; padding: 4px 10px; font-size: 18px; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 8px; background: none;
+  border: 1px solid var(--linea); color: var(--texto);
+  border-radius: 8px; padding: 5px 12px; font-size: 14.5px; cursor: pointer;
 }
+.menu:hover { background: var(--panel); }
+.menu .icono { font-size: 17px; line-height: 1; }
+body.menu-abierto .menu { background: var(--acento-fondo); border-color: var(--acento); }
 
 /* ---------- Estructura con lateral ---------- */
 .contenedor { display: flex; max-width: 1240px; margin: 0 auto; }
 .lateral {
-  flex: 0 0 var(--ancho-lateral);
-  position: sticky; top: 56px; align-self: flex-start;
-  height: calc(100vh - 56px); overflow-y: auto;
-  padding: 22px 14px 40px 20px; border-right: 1px solid var(--linea);
-  font-size: 14.5px;
+  position: fixed; top: 56px; left: 0; bottom: 0; z-index: 15;
+  width: min(var(--ancho-lateral), 86vw); overflow-y: auto;
+  background: var(--fondo); border-right: 1px solid var(--linea);
+  padding: 22px 14px 40px 20px; font-size: 14.5px;
+  transform: translateX(-102%); visibility: hidden;
+  transition: transform .2s ease, visibility 0s linear .2s;
 }
+body.menu-abierto .lateral {
+  transform: none; visibility: visible; transition: transform .2s ease;
+  box-shadow: 12px 0 40px rgba(0, 0, 0, .6);
+}
+.velo {
+  position: fixed; inset: 56px 0 0 0; z-index: 14; background: rgba(0, 0, 0, .45);
+}
+.velo[hidden] { display: none; }
 .lateral h4 {
   margin: 0 0 8px; font-size: 12px; text-transform: uppercase;
   letter-spacing: .08em; color: var(--suave);
@@ -210,25 +223,11 @@ footer.pie {
   font-size: 13.5px; color: var(--suave);
 }
 
-/* En la portada el menú lateral solo existe en móvil */
-.lateral.solo-movil { display: none; }
-
-/* Escritorio: el panel se puede ocultar con el botón (se recuerda la elección) */
-@media (min-width: 861px) {
-  body.lateral-oculto .lateral { display: none; }
-  body.lateral-oculto main.contenido { margin: 0 auto; }
-  body.portada .menu { display: none; }
-}
+main.contenido { margin: 0 auto; }
 
 /* ---------- Pantallas pequeñas ---------- */
 @media (max-width: 860px) {
-  .menu { display: inline-block; }
-  .lateral.solo-movil { display: block; }
-  .lateral {
-    position: fixed; top: 56px; left: 0; bottom: 0; z-index: 15; width: 290px; height: auto;
-    background: var(--fondo); transform: translateX(-102%); transition: transform .2s;
-  }
-  body.menu-abierto .lateral { transform: none; box-shadow: 12px 0 40px rgba(0, 0, 0, .6); }
+  .menu .txt { display: none; }
   main.contenido { padding: 24px 18px 60px; }
   .hero h1 { font-size: 32px; }
 }

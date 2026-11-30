@@ -1,7 +1,7 @@
 /* =====================================================================
    app.js  -  Versión 1.0
-   Cuatro detalles: botón «Copiar» en los bloques de código, menú lateral
-   en móvil, filtro de prácticas en la portada y posición del panel lateral. Sin librerías.
+   Cuatro detalles: botón «Copiar» en los bloques de código, panel lateral
+   desplegable, filtro de prácticas en la portada y posición del panel lateral. Sin librerías.
    ===================================================================== */
 (function () {
   // 1) Botón de copiar en cada bloque de código
@@ -27,24 +27,27 @@
     bloque.appendChild(boton);
   });
 
-  // 2) Panel lateral: en escritorio se muestra u oculta a voluntad (y se recuerda);
-  //    en pantallas pequeñas es un menú que se despliega
+  // 2) Panel lateral: cajón que se abre con el botón, se cierra al pulsar fuera,
+  //    con Esc o al elegir una práctica
   var menu = document.querySelector(".menu");
-  var enMovil = function () { return window.matchMedia("(max-width: 860px)").matches; };
-  if (document.querySelector(".lateral.solo-movil")) document.body.classList.add("portada");
+  var velo = document.querySelector(".velo");
   if (menu) {
+    var abrir = function (si) {
+      document.body.classList.toggle("menu-abierto", si);
+      menu.setAttribute("aria-expanded", si ? "true" : "false");
+      menu.querySelector(".icono").innerHTML = si ? "&#10005;" : "&#9776;";
+      menu.querySelector(".txt").textContent = si ? "Cerrar" : "Prácticas";
+      if (velo) velo.hidden = !si;
+    };
     menu.addEventListener("click", function () {
-      if (enMovil()) {
-        document.body.classList.toggle("menu-abierto");
-      } else {
-        var oculto = document.body.classList.toggle("lateral-oculto");
-        try { localStorage.setItem("panel", oculto ? "0" : "1"); } catch (e) {}
-      }
+      abrir(!document.body.classList.contains("menu-abierto"));
+    });
+    if (velo) velo.addEventListener("click", function () { abrir(false); });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") abrir(false);
     });
     document.querySelectorAll(".lateral a").forEach(function (a) {
-      a.addEventListener("click", function () {
-        document.body.classList.remove("menu-abierto");
-      });
+      a.addEventListener("click", function () { abrir(false); });
     });
   }
 
