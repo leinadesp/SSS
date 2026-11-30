@@ -31,23 +31,32 @@
   //    con Esc o al elegir una práctica
   var menu = document.querySelector(".menu");
   var velo = document.querySelector(".velo");
+  var panel = document.querySelector(".lateral");
+  // Cajón flotante: en móvil y en la portada. Si no, el panel empuja el contenido
+  var flotante = function () {
+    return window.matchMedia("(max-width: 860px)").matches || !panel || panel.classList.contains("flotante");
+  };
   if (menu) {
     var abrir = function (si) {
       document.body.classList.toggle("menu-abierto", si);
       menu.setAttribute("aria-expanded", si ? "true" : "false");
       menu.querySelector(".icono").innerHTML = si ? "&#10005;" : "&#9776;";
       menu.querySelector(".txt").textContent = si ? "Cerrar" : "Prácticas";
-      if (velo) velo.hidden = !si;
+      if (velo) velo.hidden = !(si && flotante());
+      if (!flotante()) { try { localStorage.setItem("panel", si ? "1" : "0"); } catch (e) {} }
     };
+    // Estado inicial (el script del principio de la página ya aplicó la clase)
+    abrir(document.body.classList.contains("menu-abierto") && !flotante());
+    if (flotante()) document.body.classList.remove("menu-abierto");
     menu.addEventListener("click", function () {
       abrir(!document.body.classList.contains("menu-abierto"));
     });
     if (velo) velo.addEventListener("click", function () { abrir(false); });
     document.addEventListener("keydown", function (e) {
-      if (e.key === "Escape") abrir(false);
+      if (e.key === "Escape" && flotante()) abrir(false);
     });
     document.querySelectorAll(".lateral a").forEach(function (a) {
-      a.addEventListener("click", function () { abrir(false); });
+      a.addEventListener("click", function () { if (flotante()) abrir(false); });
     });
   }
 

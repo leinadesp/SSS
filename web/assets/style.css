@@ -225,6 +225,19 @@ footer.pie {
 
 main.contenido { margin: 0 auto; }
 
+/* Escritorio, dentro de una práctica: el panel empuja el contenido y se queda
+   abierto hasta que se cierra (en la portada sigue siendo un cajón flotante) */
+@media (min-width: 861px) {
+  .lateral:not(.flotante) {
+    position: sticky; top: 56px; align-self: flex-start; flex: 0 0 var(--ancho-lateral);
+    height: calc(100vh - 56px); width: auto; z-index: auto;
+    transform: none; visibility: visible; transition: none; box-shadow: none;
+    display: none;
+  }
+  body.menu-abierto .lateral:not(.flotante) { display: block; box-shadow: none; }
+  body.menu-abierto .lateral:not(.flotante) ~ .velo { display: none; }
+}
+
 /* ---------- Pantallas pequeñas ---------- */
 @media (max-width: 860px) {
   .menu .txt { display: none; }
