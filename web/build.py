@@ -157,8 +157,9 @@ BASE = Template("""<!DOCTYPE html>
 <link rel="stylesheet" href="assets/code.css">
 </head>
 <body>
+<script>try{if(localStorage.getItem("panel")!=="1")document.body.classList.add("lateral-oculto")}catch(e){document.body.classList.add("lateral-oculto")}</script>
 <header class="barra">
-  <button class="menu" type="button" aria-label="Abrir el menú">&#9776;</button>
+  <button class="menu" type="button" aria-label="Mostrar u ocultar el menú" title="Mostrar u ocultar el panel de prácticas">&#9776;</button>
   <a class="marca" href="index.html">ASIR<span>/</span>prácticas</a>
   <span class="espacio"></span>
   <a class="enlace" href="index.html">Inicio</a>
