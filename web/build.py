@@ -157,9 +157,8 @@ BASE = Template("""<!DOCTYPE html>
 <link rel="stylesheet" href="assets/code.css">
 </head>
 <body>
-<script>try{if(localStorage.getItem("panel")!=="1")document.body.classList.add("lateral-oculto")}catch(e){document.body.classList.add("lateral-oculto")}</script>
 <header class="barra">
-  <button class="menu" type="button" aria-label="Mostrar u ocultar el menú" title="Mostrar u ocultar el panel de prácticas">&#9776;</button>
+  <button class="menu" type="button" aria-expanded="false" aria-label="Mostrar u ocultar el panel de prácticas"><span class="icono">&#9776;</span><span class="txt">Prácticas</span></button>
   <a class="marca" href="index.html">ASIR<span>/</span>prácticas</a>
   <span class="espacio"></span>
   <a class="enlace" href="index.html">Inicio</a>
@@ -168,6 +167,7 @@ BASE = Template("""<!DOCTYPE html>
 </header>
 $cuerpo
 <footer class="pie">Resumen de prácticas de SAD, SRI y ADA &middot; 2º de ASIR &middot; generado el $fecha</footer>
+<div class="velo" hidden></div>
 $scripts<script src="assets/app.js"></script>
 </body>
 </html>
@@ -278,8 +278,8 @@ def portada():
     enlaces = enlaces.replace("<h2", '<h2 id="enlaces"', 1) if 'id="enlaces"' not in enlaces else enlaces
     numeracion = numeracion.replace("<h2", '<h2 id="numeracion"', 1)
     primera = practicas[0]["carpeta"] if practicas else "index"
-    # En la portada no hay lateral fijo: se incluye solo para el menú del móvil
-    menu_movil = lateral("").replace('class="lateral"', 'class="lateral solo-movil"', 1)
+    # En la portada el panel también existe, como cajón que se abre con el botón
+    menu_movil = lateral("")
     cuerpo = (
         f'{menu_movil}'
         f'<section class="hero"><div class="hero-int"><div class="texto"><h1>{h1}</h1>'
