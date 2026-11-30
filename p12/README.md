@@ -110,6 +110,74 @@ Es la receta de una imagen: cada instrucción crea una **capa** (o solo añade m
 
 Buenas prácticas: imágenes base pequeñas (`alpine`, `slim`), un proceso por contenedor, juntar los `RUN` de `apt` con `apt-get clean` para no engordar capas, un `.dockerignore` para no copiar ficheros de más y **no guardar contraseñas en la imagen** (se leen con `docker history`).
 
+### `docker run` frente a Docker Compose
+
+La diferencia de fondo es de **cantidad**: `docker run` crea **un** contenedor; un `docker-compose.yml` describe **varios servicios** (por ejemplo `nginx` y `php`) y los levanta juntos, con una red propia donde se ven por su nombre.
+
+| | `docker run` / `stop` | `docker compose up` / `down` |
+|---|---|---|
+| Qué gestiona | Un contenedor | Todos los servicios del fichero |
+| Configuración | En flags (`-p`, `-v`, `--name`, `--network`...) | En el YAML, que se puede versionar y repetir |
+| Si repites el comando | Con el mismo `--name` falla: ya existe | `up -d` deja lo que no ha cambiado y recrea lo que sí |
+| Al parar | `stop` solo para; el contenedor sigue existiendo (`docker ps -a`) | `stop` solo para; `down` además **borra** contenedores y redes del Compose |
+| Volúmenes | Se quedan | Se quedan, salvo con `down -v` |
+
+Equivalencias:
+
+| `docker` | `docker compose` |
+|---|---|
+| `docker run -d` | `docker compose up -d` |
+| `docker stop` | `docker compose stop` |
+| `docker start` | `docker compose start` |
+| `docker stop` + `docker rm` | `docker compose down` |
+
+Lo que más confunde es que `down` **no es** `stop`: borra el contenedor. Los datos de un volumen o de un bind mount no se pierden, pero lo que estuviera solo dentro del contenedor, sí.
+
+Un ejemplo con dos servicios, nginx delante y PHP detrás:
+
+```yaml
+services:
+  web:
+    image: nginx:alpine
+    ports:
+      - "127.0.0.1:8080:80"
+    volumes:
+      - ./web:/var/www/html:ro
+      - ./default.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - php
+  php:
+    image: php:8-fpm-alpine
+    volumes:
+      - ./web:/var/www/html
+```
+
+En `default.conf`, nginx pasa los `.php` al otro contenedor **por el nombre del servicio**:
+
+```nginx
+server {
+    listen 80;
+    root /var/www/html;
+    index index.php index.html;
+    location ~ \.php$ {
+        fastcgi_pass php:9000;
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+    }
+}
+```
+
+Con `docker run` habría que crear la red a mano y lanzar dos comandos, cada uno con sus flags:
+
+```bash
+docker network create mired
+docker run -d --name php --network mired -v "$PWD/web:/var/www/html" php:8-fpm-alpine
+docker run -d --name web --network mired -p 127.0.0.1:8080:80 \
+  -v "$PWD/web:/var/www/html:ro" -v "$PWD/default.conf:/etc/nginx/conf.d/default.conf:ro" nginx:alpine
+```
+
+Compose resuelve lo mismo con un fichero y un comando: crea la red, resuelve el nombre `php` y arranca los dos servicios.
+
 ## Comandos y configuración clave
 
 ### Certificado y proxy (on-premise)
@@ -409,6 +477,8 @@ Dos formas de publicar el mismo tipo de servicio, comparadas en la práctica: a 
 - **¿Qué diferencia hay entre `docker stop` y `docker rm`?** `stop` para el contenedor, que sigue existiendo; `rm` lo borra (y solo si está parado, salvo `-f`).
 - **¿Cómo ver qué ocurre dentro de un contenedor?** `docker logs`, `docker exec -it nombre sh`, `docker inspect` y `docker stats`.
 - **¿Para qué sirve `restart: unless-stopped`?** El contenedor vuelve a arrancar solo con el servidor o si falla, salvo que se haya parado a mano.
+- **¿Diferencia entre `docker run` y `docker compose up`?** `run` crea un único contenedor con sus flags; `compose up` levanta todos los servicios del YAML (por ejemplo nginx y php) con una red propia donde se ven por nombre.
+- **¿`docker compose stop` o `docker compose down`?** `stop` solo para los contenedores; `down` los para y los borra junto con la red, pero no los volúmenes (salvo con `-v`).
 - **¿Qué es `docker compose` y qué ventaja tiene?** Describe varios servicios en un YAML versionable y los levanta con un comando, con una red propia y resolución de nombres.
 - **¿Qué es `HEALTHCHECK`?** Un comando que Docker repite para saber si el servicio responde; el estado pasa de `starting` a `healthy` o `unhealthy`.
 - **¿Por qué no es seguro ejecutar como root dentro del contenedor?** Si alguien escapa del contenedor, lo hace con ese usuario. Se prefiere `USER` con uno sin privilegios.
