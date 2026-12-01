@@ -32,19 +32,22 @@ flowchart LR
 
 ```mermaid
 flowchart TB
-    I["Internet"]
-    subgraph R["Chewaka · router Linux con iptables"]
-        W["WAN<br/>SNAT, MASQUERADE y DNAT"]
-        L["LAN"]
-        Z["DMZ"]
+    I(("Internet")) --- GW["Router del aula"]
+    subgraph CH["Chewaka · router Linux · Debian 13"]
+        E33["ens33 · WAN1<br/>VMnet1 · puente Wi-Fi"]
+        E37["ens37 · WAN2<br/>VMnet0 · puente cable"]
+        FW["iptables<br/>SNAT · MASQUERADE · DNAT"]
+        E38["ens38 · LAN<br/>VMnet10"]
+        E39["ens39 · DMZ<br/>VMnet11"]
     end
-    DO["DevOps<br/>ssh 22 · web Docker 8888"]
-    LE["leia<br/>ssh 22 · Apache 80"]
-    I --- W
-    W -->|"DNAT 2222 y 8888"| L
-    W -->|"DNAT 2200 y 8880"| Z
-    L --- DO
-    Z --- LE
+    GW --- E33
+    GW --- E37
+    E33 --- FW
+    E37 --- FW
+    FW -->|"DNAT 2222 · 8888"| E38
+    FW -->|"DNAT 2200 · 8880"| E39
+    E38 --- DO["DevOps · LAN<br/>ssh 22 · Docker nginx + whoami 8888"]
+    E39 --- LE["leia · DMZ<br/>ssh 22 · Apache 80"]
 ```
 
 ## Qué hice
