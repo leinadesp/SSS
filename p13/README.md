@@ -61,7 +61,7 @@ flowchart TB
 
 1. Redes virtuales: dos en puente (salida a la red) y dos internas sin DHCP (LAN y DMZ), para que el único que reparte tráfico sea el router.
 2. Reutilicé una máquina de otra práctica como router (Chewaka, Debian 13): cuatro tarjetas, `ip_forward` y ajustes de ARP en `sysctl.d`, y `nftables` desactivado.
-3. Script `router.sh`: filtrado, SNAT, MASQUERADE, cuatro DNAT y política cerrada, con las reglas guardadas.
+3. Script `router.sh`: filtrado, SNAT, MASQUERADE, cuatro DNAT por las **dos tarjetas WAN** (con ruta de vuelta propia para la segunda) y política cerrada, con las reglas guardadas.
 4. DMZ con un servidor web (leia, Apache) y LAN con un equipo de trabajo (DevOps) que repite el stack `nginx-whoami` del punto anterior.
 5. Pruebas: ssh por los puertos 2222 y 2200, webs por el 8880 y el 8888, y ping a leia bloqueado.
 6. Análisis del tráfico con `tcpdump`, `iptraf-ng` y `traceroute`, y comprobación tras reiniciar el router.
@@ -144,17 +144,31 @@ iptables -A FORWARD -i $Orange -o $Red -j ACCEPT
 iptables -t nat -A POSTROUTING -s $DMZ -o $Red -j MASQUERADE
 # 4. La LAN llega a la DMZ (al revés, solo las respuestas)
 iptables -A FORWARD -i $Green -o $Orange -j ACCEPT
-# 5. Desde fuera, solo cuatro DNAT (cada uno con su ACCEPT en FORWARD)
-iptables -t nat -A PREROUTING -i $Red -p tcp --dport 2222 -j DNAT --to-destination $DevOps:22
-iptables -t nat -A PREROUTING -i $Red -p tcp --dport 2200 -j DNAT --to-destination $Leia:22
-iptables -t nat -A PREROUTING -i $Red -p tcp --dport 8880 -j DNAT --to-destination $Leia:80
-iptables -t nat -A PREROUTING -i $Red -p tcp --dport 8888 -j DNAT --to-destination $DevOps:8888
+# 5. Desde fuera, solo cuatro DNAT, por las dos WAN (cada uno con su ACCEPT en FORWARD)
+for WAN in $Red $Red2; do
+  iptables -t nat -A PREROUTING -i $WAN -p tcp --dport 2222 -j DNAT --to-destination $DevOps:22
+  iptables -t nat -A PREROUTING -i $WAN -p tcp --dport 2200 -j DNAT --to-destination $Leia:22
+  iptables -t nat -A PREROUTING -i $WAN -p tcp --dport 8880 -j DNAT --to-destination $Leia:80
+  iptables -t nat -A PREROUTING -i $WAN -p tcp --dport 8888 -j DNAT --to-destination $DevOps:8888
+done
 # 6. Política cerrada y reglas guardadas
 iptables -P INPUT DROP ; iptables -P FORWARD DROP
 netfilter-persistent save
 ```
 
-| Puerto de fuera | Destino | Para qué |
+Las dos WAN están en la misma red, así que la respuesta a una conexión que entra por la segunda tarjeta saldría por la primera (la de la puerta de enlace) con otra IP de origen y no llegaría. Para que salga por donde entró, el script **marca la conexión** y le da una **tabla de rutas propia**:
+
+```bash
+iptables -t mangle -A PREROUTING -i $Red2 -m conntrack --ctstate NEW -j CONNMARK --set-mark 124
+iptables -t mangle -A PREROUTING -j CONNMARK --restore-mark
+ip route replace $RED2_NET dev $Red2 src $IP_RED2 table 124
+ip rule add from $IP_RED2 lookup 124
+ip rule add fwmark 124 lookup 124
+```
+
+Las reglas de `iptables` se guardan con `netfilter-persistent`, pero las `ip rule` y la tabla 124 son volátiles: tras reiniciar hay que volver a ejecutar el script.
+
+| Puerto de fuera (por cualquiera de las dos WAN) | Destino | Para qué |
 |---|---|---|
 | 22 | el propio router | Administración |
 | 2222 | DevOps, puerto 22 | ssh a la LAN |
@@ -175,10 +189,91 @@ iptables -t nat -L POSTROUTING -n -v           # contadores de SNAT y MASQUERADE
 traceroute -n 8.8.8.8
 ```
 
+## Definiciones: NAT, iptables y términos de la práctica
+
+### Conceptos
+
+| Término | Qué es |
+|---|---|
+| NAT | Traducción de direcciones de red: un router cambia la IP de origen o de destino de un paquete al pasar. Sirve para que una red privada salga a Internet y para publicar un servicio interno |
+| PAT (NAPT) | NAT que además traduce el **puerto**. Permite que muchos equipos compartan una sola IP exterior: cada conexión se distingue por su puerto. En Linux, SNAT y MASQUERADE ya lo hacen cuando hace falta |
+| SNAT (NAT de origen) | Cambia la IP de **origen** de lo que sale. Va en `POSTROUTING` y hay que indicar la IP de salida con `--to-source`. Es la opción si la IP es fija |
+| MASQUERADE | Un SNAT que toma la IP de la interfaz de salida en cada paquete. Sirve si la IP puede cambiar (DHCP); a cambio, es algo menos eficiente |
+| DNAT (NAT de destino) | Cambia la IP y el puerto de **destino**. Va en `PREROUTING` y se indica con `--to-destination`. Es lo que permite publicar un servicio interno |
+| Port forwarding (reenvío de puertos) | Publicar un puerto de la IP exterior hacia un equipo y puerto internos. En Linux se hace con DNAT (y su `ACCEPT` en `FORWARD`). En la práctica: el 2222 de fuera va al 22 de DevOps |
+| LAN, WAN y DMZ | LAN: red interna de confianza. WAN: red exterior. DMZ: red intermedia para servidores que se publican hacia fuera, separada de la LAN |
+| Router y `ip_forward` | Un router reenvía paquetes entre redes. En Linux hay que activar `net.ipv4.ip_forward=1`; sin eso el kernel descarta lo que no es para él |
+| Cortafuegos con estado | Recuerda las conexiones (`conntrack`). Estados: `NEW` (primer paquete), `ESTABLISHED` (ya en marcha), `RELATED` (relacionada con otra) e `INVALID` (no encaja). Permite aceptar las respuestas sin abrir puertos de entrada |
+| Política por defecto | Qué se hace con lo que ninguna regla trata. Con `DROP` todo está cerrado salvo lo que se permite expresamente |
+| ICMP y `echo-request` | ICMP es el protocolo de control (capa 3, sin puertos). El ping es un `echo-request` (tipo 8) y su respuesta, un `echo-reply` |
+
+### Tablas y cadenas
+
+| Dónde | Qué es |
+|---|---|
+| Tabla `filter` | La de por defecto: decide si el paquete pasa. Cadenas `INPUT`, `OUTPUT` y `FORWARD` |
+| Tabla `nat` | Traducción de direcciones. Cadenas `PREROUTING`, `POSTROUTING` y `OUTPUT`. Solo se consulta con el primer paquete de cada conexión; el resto se traduce solo |
+| Tabla `mangle` | Modifica o marca paquetes. Aquí se usa `CONNMARK` para marcar conexiones |
+| `PREROUTING` | Nada más llegar el paquete, antes de decidir por dónde va. Aquí va el DNAT |
+| `INPUT` | Paquetes dirigidos al propio router |
+| `FORWARD` | Paquetes que atraviesan el router de una red a otra |
+| `OUTPUT` | Paquetes que genera el propio router |
+| `POSTROUTING` | Justo antes de salir. Aquí van SNAT y MASQUERADE |
+
+**Orden que sigue un paquete.** Entra por una interfaz y pasa por `PREROUTING` (aquí se aplica el DNAT). Después el kernel decide: si va dirigido al router, pasa por `INPUT`; si va a otra red, por `FORWARD`. Los que salen del router pasan por `OUTPUT`. Al final, todos los que salen pasan por `POSTROUTING` (aquí se aplican SNAT y MASQUERADE). En cada cadena, las reglas se evalúan **en orden** y gana la primera que coincide; si ninguna coincide, se aplica la política.
+
+### Destinos (`-j`)
+
+| Destino | Qué hace |
+|---|---|
+| `ACCEPT` | Deja pasar el paquete |
+| `DROP` | Lo descarta **sin avisar**: el cliente se queda esperando hasta que se agota el tiempo |
+| `REJECT` | Lo descarta y **avisa** al origen (por ejemplo, con un error de puerto inaccesible) |
+| `RETURN` | Sale de la cadena actual y sigue en la que la llamó |
+| `LOG` | Escribe el paquete en el registro y sigue con la siguiente regla |
+| `DNAT`, `SNAT`, `MASQUERADE` | Traducen direcciones (tabla `nat`) |
+| `CONNMARK` | Marca la conexión para usarla después, por ejemplo con `ip rule` |
+
+Sobre `DROP` frente a `REJECT`: `DROP` no contesta, por lo que el ping bloqueado se ve como «tiempo de espera agotado», no como un error inmediato.
+
+### Opciones de `iptables`
+
+| Opción | Qué hace |
+|---|---|
+| `-A cadena` | Añade la regla **al final** de la cadena |
+| `-I cadena [n]` | Inserta la regla en la posición `n` (la primera si no se indica) |
+| `-D cadena` | Borra una regla, por su número o por su contenido |
+| `-F` | *Flush*: vacía **todas las reglas** de la cadena o de la tabla. No cambia las políticas ni borra cadenas. Por defecto actúa sobre `filter`; para `nat` o `mangle` hay que indicar `-t nat -F` o `-t mangle -F` |
+| `-X` | Borra las cadenas propias (las que se crean con `-N`), que deben estar vacías |
+| `-Z` | Pone a cero los contadores de paquetes y bytes |
+| `-N cadena` | Crea una cadena propia (como `DOCKER-USER`) |
+| `-P cadena política` | Fija la política por defecto de la cadena (`-P INPUT DROP`) |
+| `-L` | Lista las reglas. Con `-n` no resuelve nombres (más rápido), con `-v` muestra contadores e interfaces y con `--line-numbers` numera las reglas |
+| `-S` | Muestra las reglas escritas como comandos (`iptables -S`) |
+| `-t tabla` | Elige la tabla: `filter` (por defecto), `nat` o `mangle` |
+| `-s` y `-d` | Origen y destino (IP o red, como `192.168.X.0/24`) |
+| `-i` y `-o` | Interfaz de entrada y de salida |
+| `-p` | Protocolo: `tcp`, `udp` o `icmp` |
+| `--dport` y `--sport` | Puerto de destino y de origen (con `-p tcp` o `-p udp`) |
+| `--icmp-type` | Tipo de ICMP (por ejemplo, `echo-request`) |
+| `-m módulo` | Carga una extensión: `state` o `conntrack` (estado), `multiport` (varios puertos) |
+| `--state` y `--ctstate` | Estados de la conexión: `NEW`, `ESTABLISHED`, `RELATED`, `INVALID` |
+| `-j destino` | Qué hacer con el paquete (*jump*): `ACCEPT`, `DROP`, `DNAT`... |
+| `!` | Niega la condición que le sigue |
+
+### Guardar y rutas
+
+| Comando | Para qué |
+|---|---|
+| `iptables-save` y `iptables-restore` | Vuelcan las reglas a un fichero y las cargan desde él |
+| `netfilter-persistent save` | Guarda las reglas en `/etc/iptables/rules.v4` (paquete `iptables-persistent`) para que se carguen al arrancar |
+| `ip rule` y `ip route` | Reglas de política de rutas y tablas de rutas. Con ellas, la tabla 124 devuelve las respuestas por ens37 |
+
 ## Problemas y soluciones
 - **Perder el SSH al cambiar las reglas de salida de OCI:** la regla antigua era «todos los protocolos». Primero añadí las dos nuevas (TCP y UDP) y después borré la antigua.
 - **El ping de los contenedores no pasaba por `OUTPUT`:** el tráfico reenviado de Docker no usa esa cadena. Hizo falta una regla en `DOCKER-USER`, que Docker consulta antes que las suyas.
 - **Dos tarjetas en la misma red:** sin ajustes, ambas respondían por las dos IP. Con `arp_ignore` y `arp_announce` cada una responde solo por la suya.
+- **Respuestas por otra tarjeta:** con DNAT también en la segunda WAN, la respuesta salía por la primera. La marca `CONNMARK` y la tabla de rutas 124 la devuelven por la tarjeta por la que entró.
 - **Una sola ruta por defecto:** la segunda tarjeta WAN no lleva puerta de enlace, para que no haya dos.
 - **El SNAT lleva la IP fija:** al pasar de casa al aula hay que volver a ejecutar `router.sh`. El `MASQUERADE` de la DMZ no lo necesita.
 - **Instalar `iptables-persistent` sin DNS:** el router no resolvía nombres y el guardado fallaba en silencio. La versión 1.2 del script comprueba el DNS antes y avisa si no se han guardado las reglas.
@@ -192,10 +287,11 @@ traceroute -n 8.8.8.8
 - **Router:** ssh por el 2222 y el 2200, `curl` a los puertos 8880 y 8888, y `ping` de DevOps a leia sin respuesta aunque su web sí responde.
 - **NAT en directo:** con `tcpdump` en dos interfaces a la vez se ve el origen privado en la LAN y la IP del router en la WAN; con `iptraf-ng`, el DNAT del 2222 al 22.
 - **Contadores:** `iptables -t nat -L -n -v` y `iptables -L FORWARD -n -v` muestran que cada regla ha recibido su tráfico.
+- **Las dos WAN (pendiente en el aula):** ssh y webs por las dos IP de la red exterior, y `ip rule show` con las reglas de la tabla 124.
 - **Persistencia:** tras reiniciar el router siguen cargados los cuatro DNAT, existe `/etc/iptables/rules.v4` y `ip_forward` vale 1.
 
 ## Resultado
-La parte 1 queda cerrada: la web se sirve en el 8888, el ping está prohibido y las reglas aguantan el reinicio. La parte 2 funciona en casa: la LAN y la DMZ salen a Internet, desde fuera solo se llega a los cuatro puertos con DNAT y leia no responde al ping. Está preparada la configuración de red del aula; falta probarla allí.
+La parte 1 queda cerrada: la web se sirve en el 8888, el ping está prohibido y las reglas aguantan el reinicio. La parte 2 funciona en casa: la LAN y la DMZ salen a Internet, desde fuera solo se llega a los cuatro puertos con DNAT y leia no responde al ping. Está preparada la configuración de red del aula, incluido el DNAT por las dos tarjetas WAN; falta probarlo allí.
 
 ## Lo aprendido
 - Un servicio en la nube se protege en **dos capas** independientes (Security List e `iptables`) y conviene probar cada una por separado.
@@ -214,6 +310,7 @@ La parte 1 queda cerrada: la web se sirve en el 8888, el ping está prohibido y 
 - **¿Qué significa política por defecto `DROP`?** Lo que ninguna regla permite se descarta. Por eso se configura con la política en `ACCEPT` y se cierra al final del script.
 - **¿Para qué sirve `ip_forward`?** Para que el kernel reenvíe paquetes entre interfaces; sin él no hay router.
 - **¿SNAT o MASQUERADE?** Los dos cambian la IP de origen. SNAT lleva una IP fija y es más eficiente; MASQUERADE la toma de la interfaz y sirve si cambia.
+- **¿Para qué sirven `CONNMARK` y la tabla de rutas 124?** Cuando dos tarjetas están en la misma red, la respuesta de una conexión que entra por la segunda saldría por la de la puerta de enlace. Se marca la conexión y las `ip rule` mandan lo marcado a una tabla que sale por la segunda tarjeta.
 - **¿Y el DNAT?** Cambia la IP y el puerto de **destino** (en `PREROUTING`) para reenviar a una máquina interna. Necesita además una regla `ACCEPT` en `FORWARD`.
 - **¿Qué es una DMZ?** Una red intermedia para servidores que se publican hacia fuera, separada de la LAN: si cae un servidor de la DMZ, la LAN sigue protegida.
 - **¿Por qué la LAN llega a la DMZ y la DMZ no llega a la LAN?** Se permite `FORWARD` de la LAN a la DMZ; en sentido contrario solo pasan las respuestas (`ESTABLISHED,RELATED`).
