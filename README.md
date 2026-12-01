@@ -22,6 +22,7 @@ No son las prácticas enteras, pero tampoco un resumen de dos líneas. Cada prá
 | P10 | [VPS en la nube y dominio](p10/README.md) | VPS de otro proveedor, Docker, Nextcloud, Uptime Kuma y un dominio propio |
 | P11 | [El misterio de la Cripta Digital](p11/README.md) | Mini-CTF: servidor WebDAV con retos y base de datos alcanzada con túneles SSH |
 | P12 | [SRI & SAD, qué bonita unión](p12/README.md) | Proxy inverso, certificados, WebDAV, Docker a fondo, npm con Uptime Kuma y osTicket |
+| P13 | [Seguridad perimetral en OCI. Router Linux](p13/README.md) | Cortafuegos en dos capas en la nube (Security List e iptables) y un router Linux con NAT, DMZ y reenvío de puertos |
 
 ## Material de apoyo
 
