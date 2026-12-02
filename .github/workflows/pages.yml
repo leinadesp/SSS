@@ -15,11 +15,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  publicar:
+  construir:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.despliegue.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -28,8 +25,18 @@ jobs:
       - run: pip install markdown pygments
       - name: Generar la web
         run: python3 web/build.py --repo https://github.com/${{ github.repository }}
-      - uses: actions/upload-pages-artifact@v3
+      - name: Comprobar que hay web generada
+        run: ls -la _sitio | head -20
+      - uses: actions/upload-pages-artifact@v4
         with:
           path: _sitio
+
+  publicar:
+    needs: construir
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.despliegue.outputs.page_url }}
+    steps:
       - id: despliegue
         uses: actions/deploy-pages@v4
