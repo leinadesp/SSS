@@ -66,6 +66,15 @@ md = markdown.Markdown(
 MERMAID = re.compile(r"```mermaid\n(.*?)```", re.S)
 
 
+def quitar_comentarios(texto):
+    """Quita los comentarios HTML que empiezan una línea (como las etiquetas),
+    sin tocar los bloques de código ni el código en línea."""
+    partes = re.split(r"(^```.*?^```[^\n]*$)", texto, flags=re.S | re.M)
+    for i in range(0, len(partes), 2):
+        partes[i] = re.sub(r"(?m)^<!--.*?-->\n?", "", partes[i], flags=re.S)
+    return "".join(partes)
+
+
 def convertir(texto):
     # Los diagramas Mermaid se sacan antes de convertir y se devuelven como
     # <pre class="mermaid">: los dibuja el navegador (assets/mermaid.min.js).
@@ -112,7 +121,7 @@ for d in sorted(RAIZ.glob("p[0-9][0-9]")):
     codigo, titulo = (m.group(1), m.group(2)) if m else (d.name.upper(), d.name)
     et = re.search(r"<!--\s*etiquetas:\s*(.*?)\s*-->", texto)
     etiquetas = [t.strip() for t in et.group(1).split(",") if t.strip()] if et else []
-    limpio = re.sub(r"<!--.*?-->\n?", "", texto, flags=re.S)
+    limpio = quitar_comentarios(texto)
     cuerpo = convertir(re.sub(r"^# .*\n", "", limpio, count=1))
     secciones = [(t["id"], t["name"]) for t in md.toc_tokens]
     ob = re.search(r"## Objetivo\n(.+?)(?:\n\n|\n#|\Z)", limpio, flags=re.S)
@@ -131,7 +140,7 @@ for d in sorted((RAIZ / "extras").glob("*/README.md")) if (RAIZ / "extras").exis
     titulo = re.match(r"# (.*)\n", texto).group(1)
     et = re.search(r"<!--\s*etiquetas:\s*(.*?)\s*-->", texto)
     etiquetas = [t.strip() for t in et.group(1).split(",") if t.strip()] if et else []
-    limpio = re.sub(r"<!--.*?-->\n?", "", texto, flags=re.S)
+    limpio = quitar_comentarios(texto)
     cuerpo = convertir(re.sub(r"^# .*\n", "", limpio, count=1))
     secciones = [(t["id"], t["name"]) for t in md.toc_tokens]
     ob = re.search(r"\n(?!#)(.+?)\n\n", limpio)
