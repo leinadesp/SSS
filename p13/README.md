@@ -1,7 +1,7 @@
 # P13. Seguridad perimetral en OCI. Router Linux
 <!-- etiquetas: iptables, Security List, OCI, Docker, nginx, router Linux, NAT, DNAT, SNAT, DMZ, VMware, tcpdump -->
 
-> **Estado:** en curso. La parte 1 (OCI) está terminada y la parte 2 (router en VMware) funciona en casa. Falta repetir las pruebas en el aula, con la red del centro.
+> **Estado:** terminada. La parte 1 (OCI) y la parte 2 (router en VMware) funcionan, y el router se ha comprobado en el aula con la red del centro.
 
 ## Objetivo
 Controlar quién entra y qué sale de un servidor, en dos escenarios:
@@ -68,6 +68,8 @@ flowchart TB
 4. DMZ con un servidor web (leia, Apache) y LAN con un equipo de trabajo (DevOps) que repite el stack `nginx-whoami` del punto anterior.
 5. Pruebas: ssh por los puertos 2222 y 2200, webs por el 8880 y el 8888, y ping a leia bloqueado.
 6. Análisis del tráfico con `tcpdump`, `iptraf-ng` y `traceroute`, y comprobación tras reiniciar el router.
+7. Puesta en marcha en el aula: las dos tarjetas WAN en la red del centro, `router.sh` instalado en `/root` y pruebas desde un portátil Windows por **las dos IP** de la WAN.
+8. Mejora de la web de la DMZ: una página dinámica de Apache con **SSI** que enseña los datos de la conexión (script `leia-web.sh`).
 
 ## Comandos y configuración clave
 
@@ -183,6 +185,35 @@ Las reglas de `iptables` se guardan con `netfilter-persistent`, pero las `ip rul
 
 **El script detecta la IP de la WAN** al ejecutarse (`ip -4 -o addr show`), así que vale tanto en casa como en el aula, siempre que se vuelva a ejecutar tras cambiar de red.
 
+### Página dinámica en la DMZ con SSI
+**SSI** (*Server Side Includes*) permite que Apache sustituya directivas dentro de un HTML al servirlo. Se activa el módulo y se habilita para los `.shtml`:
+
+```bash
+a2enmod include
+cat > /etc/apache2/conf-available/ssi.conf <<'EOF'
+ServerName leia
+<Directory /var/www/html>
+  Options +Includes
+  AddType text/html .shtml
+  AddOutputFilter INCLUDES .shtml
+  DirectoryIndex index.shtml index.html
+</Directory>
+EOF
+a2enconf ssi
+apache2ctl configtest && systemctl reload apache2
+```
+
+En `index.shtml`, las directivas se escriben como comentarios HTML y Apache las rellena:
+
+```html
+<!--#config timefmt="%d-%m-%Y %H:%M:%S" -->
+IP del servidor:  <!--#echo var="SERVER_ADDR" -->
+IP del cliente:   <!--#echo var="REMOTE_ADDR" -->
+Fecha y hora:     <!--#echo var="DATE_LOCAL" -->
+```
+
+La IP del cliente que se ve es la del equipo desde el que se pide, no la del router, porque el DNAT solo cambia el destino y mantiene el origen.
+
 ### Analizar el tráfico
 ```bash
 tcpdump -i ens38 -n icmp                       # LAN: origen = IP privada de DevOps
@@ -207,6 +238,7 @@ traceroute -n 8.8.8.8
 | LAN, WAN y DMZ | LAN: red interna de confianza. WAN: red exterior. DMZ: red intermedia para servidores que se publican hacia fuera, separada de la LAN |
 | Router y `ip_forward` | Un router reenvía paquetes entre redes. En Linux hay que activar `net.ipv4.ip_forward=1`; sin eso el kernel descarta lo que no es para él |
 | Cortafuegos con estado | Recuerda las conexiones (`conntrack`). Estados: `NEW` (primer paquete), `ESTABLISHED` (ya en marcha), `RELATED` (relacionada con otra) e `INVALID` (no encaja). Permite aceptar las respuestas sin abrir puertos de entrada |
+| SSI | Server Side Includes: directivas dentro de un HTML que Apache sustituye al servirlo, con el módulo `mod_include`. Se usa en ficheros `.shtml` |
 | Política por defecto | Qué se hace con lo que ninguna regla trata. Con `DROP` todo está cerrado salvo lo que se permite expresamente |
 | ICMP y `echo-request` | ICMP es el protocolo de control (capa 3, sin puertos). El ping es un `echo-request` (tipo 8) y su respuesta, un `echo-reply` |
 
@@ -277,6 +309,8 @@ Sobre `DROP` frente a `REJECT`: `DROP` no contesta, por lo que el ping bloqueado
 - **El ping de los contenedores no pasaba por `OUTPUT`:** el tráfico reenviado de Docker no usa esa cadena. Hizo falta una regla en `DOCKER-USER`, que Docker consulta antes que las suyas.
 - **Dos tarjetas en la misma red:** sin ajustes, ambas respondían por las dos IP. Con `arp_ignore` y `arp_announce` cada una responde solo por la suya.
 - **Respuestas por otra tarjeta:** con DNAT también en la segunda WAN, la respuesta salía por la primera. La marca `CONNMARK` y la tabla de rutas 124 la devuelven por la tarjeta por la que entró.
+- **`SERVER_PORT` devolvía el 8880:** Apache lo toma de la cabecera `Host` que envía el cliente, que lleva el puerto publicado en el router. En la página de la DMZ el puerto se escribió fijo (80).
+- **Aviso AH00558 de Apache:** desaparece añadiendo `ServerName` a la configuración.
 - **Una sola ruta por defecto:** la segunda tarjeta WAN no lleva puerta de enlace, para que no haya dos.
 - **El SNAT lleva la IP fija:** al pasar de casa al aula hay que volver a ejecutar `router.sh`. El `MASQUERADE` de la DMZ no lo necesita.
 - **Instalar `iptables-persistent` sin DNS:** el router no resolvía nombres y el guardado fallaba en silencio. La versión 1.2 del script comprueba el DNS antes y avisa si no se han guardado las reglas.
@@ -290,11 +324,15 @@ Sobre `DROP` frente a `REJECT`: `DROP` no contesta, por lo que el ping bloqueado
 - **Router:** ssh por el 2222 y el 2200, `curl` a los puertos 8880 y 8888, y `ping` de DevOps a leia sin respuesta aunque su web sí responde.
 - **NAT en directo:** con `tcpdump` en dos interfaces a la vez se ve el origen privado en la LAN y la IP del router en la WAN; con `iptraf-ng`, el DNAT del 2222 al 22.
 - **Contadores:** `iptables -t nat -L -n -v` y `iptables -L FORWARD -n -v` muestran que cada regla ha recibido su tráfico.
-- **Las dos WAN (pendiente en el aula):** ssh y webs por las dos IP de la red exterior, y `ip rule show` con las reglas de la tabla 124.
+- **En el aula, por las dos IP de la WAN:** ssh al 2222 (entra en DevOps) y al 2200 (entra en la DMZ), webs por el 8880 y el 8888, con `curl` y con el navegador. En la respuesta de `whoami`, `Host` es la IP usada y `X-Real-Ip` es la del equipo cliente.
+- **Ruta de vuelta:** `ip rule` muestra las reglas de la tabla 124 (marca y origen) e `ip route show table 124`, que la respuesta de la segunda tarjeta sale por esa misma tarjeta.
+- **Contadores de los DNAT:** `iptables -t nat -L PREROUTING -n -v` muestra conexiones en los ocho DNAT, cuatro por cada WAN.
+- **Salida a Internet desde la LAN:** `ping` y `curl -sI` a un servidor externo responden.
+- **Página de la DMZ:** `curl` local y desde fuera por el 8880 enseña la IP del cliente y la fecha.
 - **Persistencia:** tras reiniciar el router siguen cargados los cuatro DNAT, existe `/etc/iptables/rules.v4` y `ip_forward` vale 1.
 
 ## Resultado
-La parte 1 queda cerrada: la web se sirve en el 8888, el ping está prohibido y las reglas aguantan el reinicio. La parte 2 funciona en casa: la LAN y la DMZ salen a Internet, desde fuera solo se llega a los cuatro puertos con DNAT y leia no responde al ping. Está preparada la configuración de red del aula, incluido el DNAT por las dos tarjetas WAN; falta probarlo allí.
+La parte 1 queda cerrada: la web se sirve en el 8888, el ping está prohibido y las reglas aguantan el reinicio. La parte 2 funciona en casa y en el aula: la LAN y la DMZ salen a Internet, desde fuera solo se llega a los cuatro puertos con DNAT, por las dos IP de la WAN, y la DMZ no responde al ping. La web de la DMZ muestra los datos de la conexión con SSI.
 
 ## Lo aprendido
 - Un servicio en la nube se protege en **dos capas** independientes (Security List e `iptables`) y conviene probar cada una por separado.
@@ -314,6 +352,8 @@ La parte 1 queda cerrada: la web se sirve en el 8888, el ping está prohibido y 
 - **¿Para qué sirve `ip_forward`?** Para que el kernel reenvíe paquetes entre interfaces; sin él no hay router.
 - **¿SNAT o MASQUERADE?** Los dos cambian la IP de origen. SNAT lleva una IP fija y es más eficiente; MASQUERADE la toma de la interfaz y sirve si cambia.
 - **¿Para qué sirven `CONNMARK` y la tabla de rutas 124?** Cuando dos tarjetas están en la misma red, la respuesta de una conexión que entra por la segunda saldría por la de la puerta de enlace. Se marca la conexión y las `ip rule` mandan lo marcado a una tabla que sale por la segunda tarjeta.
+- **¿Qué es SSI y cómo se activa?** Server Side Includes: Apache sustituye directivas del HTML (`<!--#echo var="REMOTE_ADDR" -->`) al servir un `.shtml`. Se activa con `a2enmod include`, `Options +Includes` y `AddOutputFilter INCLUDES .shtml`.
+- **¿Por qué la IP del cliente es la del equipo y no la del router?** Porque el DNAT cambia solo el destino; el origen se mantiene.
 - **¿Y el DNAT?** Cambia la IP y el puerto de **destino** (en `PREROUTING`) para reenviar a una máquina interna. Necesita además una regla `ACCEPT` en `FORWARD`.
 - **¿Qué es una DMZ?** Una red intermedia para servidores que se publican hacia fuera, separada de la LAN: si cae un servidor de la DMZ, la LAN sigue protegida.
 - **¿Por qué la LAN llega a la DMZ y la DMZ no llega a la LAN?** Se permite `FORWARD` de la LAN a la DMZ; en sentido contrario solo pasan las respuestas (`ESTABLISHED,RELATED`).
@@ -327,3 +367,5 @@ La parte 1 queda cerrada: la web se sirve en el 8888, el ping está prohibido y 
 - [Docker: filtrado de paquetes y cortafuegos (`DOCKER-USER`)](https://docs.docker.com/engine/network/packet-filtering-firewalls/)
 - [Oracle Cloud: Security Lists](https://docs.oracle.com/en-us/iaas/Content/Network/Concepts/securitylists.htm)
 - [tcpdump: manual](https://www.tcpdump.org/manpages/tcpdump.1.html)
+- [Apache: `mod_include` (SSI)](https://httpd.apache.org/docs/2.4/mod/mod_include.html)
+- [Apache: introducción a SSI](https://httpd.apache.org/docs/2.4/howto/ssi.html)
