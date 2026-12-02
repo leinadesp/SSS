@@ -227,7 +227,7 @@ BASE = Template("""<!DOCTYPE html>
 <link rel="stylesheet" href="assets/code.css">
 </head>
 <body>
-<script>try{if(localStorage.getItem("panel")==="1"&&window.matchMedia("(min-width:861px)").matches&&!/(\/|index\.html)$/.test(location.pathname))document.body.classList.add("menu-abierto")}catch(e){}</script>
+<script>try{if(localStorage.getItem("panel")==="1"&&window.matchMedia("(min-width:861px)").matches&&!/(\\/|index\\.html)$/.test(location.pathname))document.body.classList.add("menu-abierto")}catch(e){}</script>
 <header class="barra">
   <button class="menu" type="button" aria-expanded="false" aria-label="Mostrar u ocultar el panel de prácticas"><span class="icono">&#9776;</span><span class="txt">Prácticas</span></button>
   <a class="marca" href="index.html">ASIR<span>/</span>prácticas</a>
