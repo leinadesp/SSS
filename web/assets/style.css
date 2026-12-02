@@ -257,3 +257,10 @@ pre.mermaid {
 }
 pre.mermaid[data-processed] { color: inherit; }
 pre.mermaid svg { max-width: 100%; height: auto; }
+
+/* ---------- Guías con capturas ---------- */
+.contenido img {
+  display: block; max-width: 100%; height: auto; margin: 12px 0;
+  border: 1px solid var(--linea); border-radius: var(--radio); background: var(--panel);
+}
+.contenido p > em:only-child { display: block; margin: -4px 0 12px; font-size: 13.5px; color: var(--suave); }

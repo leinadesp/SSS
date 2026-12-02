@@ -33,6 +33,10 @@ Dos páginas que juntan lo que se repite en varias prácticas.
 | [Túneles SSH](extras/tuneles/README.md) | Túnel local, remoto y dinámico, sus parámetros y cómo dejarlos funcionando |
 | [Aplicar cambios sin reiniciar](extras/cambios/README.md) | Cómo se aplica y dónde se guarda cada configuración de las prácticas |
 
+## Guías anteriores
+
+Las entradas del antiguo blog de danielcastilla.es, pasadas aquí como guías, en el mismo formato que las prácticas (objetivo, cómo funciona, qué hice, comandos, problemas y preguntas). Son instalaciones y configuraciones de cursos anteriores. Cada guía tiene su carpeta dentro de `guias/`.
+
 ## Enlaces importantes
 
 | Qué | Enlace |

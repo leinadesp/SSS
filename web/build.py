@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 # =====================================================================
-# build.py  -  Versión 2.2
+# build.py  -  Versión 2.3
 # Genera la web (varias páginas, tema oscuro, sin dependencias externas
 # en el navegador) a partir de los README.md del repositorio:
 #
 #   _sitio/index.html      portada: presentación, QR, tarjetas, enlaces
 #   _sitio/pNN.html        una página por práctica, con menú lateral
+#   _sitio/guia-SLUG.html  una página por guía anterior (carpeta guias/)
+#   _sitio/img/SLUG/       capturas de cada guía (guias/SLUG/img/)
 #   _sitio/404.html        página de error
 #   _sitio/assets/         style.css, app.js, favicon y code.css
 #   _sitio/CNAME           dominio propio (se copia desde web/CNAME)
@@ -22,7 +24,18 @@
 # Etiquetas de una práctica: una línea invisible bajo el título del
 # README, por ejemplo   <!-- etiquetas: SSH, ufw, Debian -->
 #
+# Guías anteriores (carpeta guias/): cada guía es guias/SLUG/README.md con
+#   # Título
+#   <!-- etiquetas: Windows Server, RAID -->
+#   <!-- fecha: 2026-05-12 -->
+# y sus capturas en guias/SLUG/img/ (en el texto: ![](img/captura.png)).
+#   (la fecha puede llevar hora, 2025-11-16 18:26, para ordenar las del mismo día)
+# La descripción de la tarjeta sale de la sección «## Objetivo» de la guía.
+# Si la carpeta guias/ no existe, la web se genera igual, sin esa sección.
+#
 # Historial de cambios:
+#   v2.3 (02-12-2026) Sección «Guías anteriores» (carpeta guias/) con
+#                     imágenes, tarjetas en la portada y panel lateral.
 #   v1.0 (26-11-2026) Una sola página.
 #   v2.2 (26-11-2026) Enlace a danielcastilla.es en la barra superior.
 #   v2.1 (26-11-2026) Diagramas Mermaid (se dibujan en el navegador) y
@@ -92,6 +105,7 @@ def convertir(texto):
     # enlaces a carpetas del repositorio -> páginas de la web
     h = re.sub(r'href="p(\d\d)/README\.md"', r'href="p\1.html"', h)
     h = re.sub(r'href="extras/([a-z0-9-]+)/README\.md"', r'href="\1.html"', h)
+    h = re.sub(r'href="(?:guias/|\.\./)([a-z0-9-]+)/README\.md"', r'href="guia-\1.html"', h)
     # las tablas van dentro de una caja con desplazamiento horizontal
     h = h.replace("<table>", '<div class="tabla"><table>').replace("</table>", "</table></div>")
     return h
@@ -146,6 +160,53 @@ for d in sorted((RAIZ / "extras").glob("*/README.md")) if (RAIZ / "extras").exis
     ob = re.search(r"\n(?!#)(.+?)\n\n", limpio)
     extras.append(dict(carpeta=d.parent.name, titulo=titulo, etiquetas=etiquetas, cuerpo=cuerpo,
                        secciones=secciones, objetivo=re.sub(r"[`*_]", "", ob.group(1)) if ob else ""))
+
+
+
+def acortar(texto, limite=170):
+    """Recorta en una palabra entera y añade «…» si hace falta."""
+    if len(texto) <= limite:
+        return texto
+    return texto[:limite].rsplit(" ", 1)[0].rstrip(",;:.") + "…"
+
+
+def primer_parrafo(texto, limite=170):
+    """Primer párrafo de texto corrido (sin imágenes, listas, tablas ni código)."""
+    for bloque in re.split(r"\n\s*\n", texto):
+        b = bloque.strip()
+        if not b or b[0] in "#!|>-*`<+" or re.match(r"\d+[.)] ", b):
+            continue
+        b = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", b)
+        b = re.sub(r"\s+", " ", re.sub(r"[`*_]", "", b)).strip()
+        return acortar(b, limite)
+    return ""
+
+
+def fecha_larga(iso):
+    m = re.match(r"(\d{4})-(\d{2})-(\d{2})", iso)
+    return f"{m.group(3)}-{m.group(2)}-{m.group(1)}" if m else ""
+
+
+guias = []
+GUIAS = RAIZ / "guias"
+for d in sorted(GUIAS.glob("*/README.md")) if GUIAS.exists() else []:
+    texto = d.read_text(encoding="utf-8")
+    slug = d.parent.name
+    m = re.match(r"# (.*)\n", texto)
+    titulo = m.group(1).strip() if m else slug
+    et = re.search(r"<!--\s*etiquetas:\s*(.*?)\s*-->", texto)
+    etiquetas = [t.strip() for t in et.group(1).split(",") if t.strip()] if et else []
+    fe = re.search(r"<!--\s*fecha:\s*(\d{4}-\d{2}-\d{2}(?: \d{2}:\d{2})?)\s*-->", texto)
+    limpio = quitar_comentarios(texto)
+    cuerpo = convertir(re.sub(r"^# .*\n", "", limpio, count=1))
+    secciones = [(t["id"], t["name"]) for t in md.toc_tokens]
+    # las capturas viven en _sitio/img/SLUG/ y se cargan al llegar a ellas
+    cuerpo = cuerpo.replace('src="img/', f'src="img/{slug}/').replace("<img ", '<img loading="lazy" ')
+    ob = re.search(r"## Objetivo\n(.+?)(?:\n\n|\n#|\Z)", limpio, flags=re.S)
+    desc = re.sub(r"[`*_]", "", re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", ob.group(1))).replace("\n", " ").strip() if ob else primer_parrafo(limpio)
+    guias.append(dict(carpeta=slug, titulo=titulo, etiquetas=etiquetas, cuerpo=cuerpo, secciones=secciones,
+                      fecha=fe.group(1) if fe else "", desc=acortar(desc)))
+guias.sort(key=lambda g: (g["fecha"], g["carpeta"]), reverse=True)   # de más nueva a más antigua
 
 fecha = datetime.date.today().strftime("%d-%m-%Y")
 
@@ -212,6 +273,19 @@ def apoyo_lateral(actual):
     return "<h4>Material de apoyo</h4><ul>" + "".join(li) + "</ul>"
 
 
+def guias_lateral(actual):
+    if not guias:
+        return ""
+    li = []
+    for g in guias:
+        cls = ' class="actual"' if g["carpeta"] == actual else ""
+        sub = ""
+        if g["carpeta"] == actual and g["secciones"]:
+            sub = '<ul class="sub">' + "".join(f'<li><a href="#{i}">{esc(n)}</a></li>' for i, n in g["secciones"]) + "</ul>"
+        li.append(f'<li{cls}><a href="guia-{g["carpeta"]}.html"><span class="n">G</span><span>{esc(g["titulo"])}</span></a>{sub}</li>')
+    return "<h4>Guías anteriores</h4><ul>" + "".join(li) + "</ul>"
+
+
 def lateral(actual):
     li = []
     for p in practicas:
@@ -223,7 +297,7 @@ def lateral(actual):
         li.append(f'<li{cls}><a href="{p["carpeta"]}.html"><span class="n">{p["codigo"]}</span>'
                   f'<span>{esc(p["titulo"])}</span></a>{sub}</li>')
     return ('<nav class="lateral" aria-label="Prácticas"><h4>Prácticas</h4><ul>' + "".join(li) +
-            '</ul>' + apoyo_lateral(actual) + '<h4>Enlaces</h4><ul><li><a href="index.html#enlaces">Enlaces importantes</a></li>'
+            '</ul>' + apoyo_lateral(actual) + guias_lateral(actual) + '<h4>Enlaces</h4><ul><li><a href="index.html#enlaces">Enlaces importantes</a></li>'
             '<li><a href="index.html#numeracion">Sobre la numeración</a></li>'
             f'<li><a href="{REPO}">Repositorio</a></li></ul></nav>')
 
@@ -266,6 +340,50 @@ def pagina_extra(e):
         repo=REPO, cuerpo=cuerpo, fecha=fecha, scripts=scripts_de(cuerpo))
 
 
+def pagina_guia(i, g):
+    etq = "".join(f'<span class="etiqueta">{esc(t)}</span>' for t in g["etiquetas"])
+    nueva = guias[i - 1] if i > 0 else None
+    vieja = guias[i + 1] if i < len(guias) - 1 else None
+    pasar = '<div class="pasar">'
+    pasar += (f'<a href="guia-{nueva["carpeta"]}.html"><small>&larr; Más reciente</small>{esc(nueva["titulo"])}</a>'
+              if nueva else "<span></span>")
+    pasar += (f'<a class="sig" href="guia-{vieja["carpeta"]}.html"><small>Más antigua &rarr;</small>{esc(vieja["titulo"])}</a>'
+              if vieja else "")
+    pasar += "</div>"
+    cod = f'<span class="cod">{fecha_larga(g["fecha"])}</span>' if g["fecha"] else ""
+    cuerpo = (
+        f'<div class="contenedor">{lateral(g["carpeta"])}<main class="contenido">'
+        f'<div class="migas"><a href="index.html">Inicio</a> / <a href="index.html#guias">Guías anteriores</a></div>'
+        f'<div class="cabecera-practica">{cod}<h1>{esc(g["titulo"])}</h1>'
+        f'<div class="etiquetas">{etq}</div></div>{g["cuerpo"]}'
+        f'<p class="enrepo">Fuente: <a href="{REPO}/tree/main/guias/{g["carpeta"]}">carpeta guias/{g["carpeta"]} en GitHub</a></p>'
+        f'{pasar}</main></div>')
+    return BASE.safe_substitute(
+        titulo=esc(f'{g["titulo"]} · Guías de ASIR'), descripcion=esc(g["desc"]),
+        repo=REPO, cuerpo=cuerpo, fecha=fecha, scripts=scripts_de(cuerpo))
+
+
+def tarjetas_guias():
+    out = []
+    for g in guias:
+        etq = "".join(f'<span class="etiqueta">{esc(t)}</span>' for t in g["etiquetas"])
+        out.append(
+            f'<a class="tarjeta" href="guia-{g["carpeta"]}.html"><span class="cod">{fecha_larga(g["fecha"])}</span>'
+            f'<h3>{esc(g["titulo"])}</h3><p>{esc(g["desc"])}</p><div class="etiquetas">{etq}</div></a>')
+    return "".join(out)
+
+
+def seccion_guias():
+    if not guias:
+        return ""
+    intro = convertir(otras.get("Guías anteriores", ""))
+    if intro:
+        intro = re.sub(r'<h2 id="[^"]*"', '<h2 id="guias"', intro, count=1)
+    else:
+        intro = '<h2 id="guias">Guías anteriores</h2>'
+    return f'{intro}<div class="rejilla">{tarjetas_guias()}</div>'
+
+
 def tarjetas():
     out = []
     for p in practicas:
@@ -301,7 +419,7 @@ def portada():
         f'<main class="ancho"><h2 id="practicas">Prácticas</h2>'
         f'<div class="filtro-caja"><input id="filtro" type="search" placeholder="Filtrar: ssh, docker, mariadb…" aria-label="Filtrar prácticas"></div>'
         f'<div class="rejilla">{tarjetas()}</div><p class="vacio">Ninguna práctica coincide con el filtro.</p>'
-        f'{apoyo}{enlaces}{numeracion}</main>')
+        f'{apoyo}{seccion_guias()}{enlaces}{numeracion}</main>')
     return BASE.safe_substitute(
         titulo=esc("Prácticas de 2º de ASIR · SAD, SRI y ADA"),
         descripcion=esc("Resumen de las prácticas de Seguridad y Alta Disponibilidad, Servicios de Red e Internet y Administración de Sistemas Operativos de 2º de ASIR."),
@@ -333,6 +451,11 @@ for i, p in enumerate(practicas):
     (SALIDA / f'{p["carpeta"]}.html').write_text(pagina_practica(i, p), encoding="utf-8")
 for e in extras:
     (SALIDA / f'{e["carpeta"]}.html').write_text(pagina_extra(e), encoding="utf-8")
+for i, g in enumerate(guias):
+    (SALIDA / f'guia-{g["carpeta"]}.html').write_text(pagina_guia(i, g), encoding="utf-8")
+    imagenes = GUIAS / g["carpeta"] / "img"
+    if imagenes.is_dir():
+        shutil.copytree(imagenes, SALIDA / "img" / g["carpeta"])
 (SALIDA / "404.html").write_text(pagina_404(), encoding="utf-8")
 if (WEB / "CNAME").exists():
     shutil.copy(WEB / "CNAME", SALIDA / "CNAME")
@@ -341,4 +464,4 @@ if (WEB / "CNAME").exists():
 # a la carpeta publicada: dejamos aquí una copia de la portada.
 shutil.copy(SALIDA / "index.html", WEB / "index.html")
 
-print(f"Generadas {len(practicas) + len(extras) + 2} páginas en {SALIDA}")
+print(f"Generadas {len(practicas) + len(extras) + len(guias) + 2} páginas en {SALIDA}")
