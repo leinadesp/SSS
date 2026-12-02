@@ -1,12 +1,14 @@
-# Prácticas de 2º de ASIR (SAD, SRI y ADA)
+# Prácticas de 2º de ASIR
 
-Resumen corto de las prácticas que voy haciendo en 2º de ASIR. Las tres asignaturas (Seguridad y Alta Disponibilidad, Servicios de Red e Internet y Administración de Sistemas Operativos, con su nombre nuevo) se dan como una sola, así que las prácticas van todas juntas.
+Resumen corto de lo que voy haciendo en 2º de ASIR, en tres bloques: las prácticas de **S&S&S** (Servicios en Red, Seguridad y Sistemas gestores de bases de datos, tres asignaturas de segundo que se dan como una sola), el proyecto intermodular (**PI**) y las guías de Implantación de Sistemas Operativos (**ISO**).
 
 No son las prácticas enteras, pero tampoco un resumen de dos líneas. Cada práctica tiene su propia página con un diagrama de cómo funciona, lo que hice, los comandos y la configuración clave, los problemas que me encontré y cómo los resolví, cómo lo comprobé, el resultado, lo que aprendí y las preguntas que pueden salir.
 
 > Este repositorio no incluye IPs, contraseñas, claves ni datos personales. Donde hace falta una dirección uso valores genéricos (`IP_DEL_SERVIDOR`, `192.168.X.X`).
 
-## Prácticas
+## S&S&S: Servicios en Red, Seguridad y Sistemas gestores de bases de datos
+
+Las tres asignaturas se dan como una sola, así que las prácticas van todas juntas.
 
 | N.º | Práctica | De qué trata |
 |---|---|---|
@@ -24,6 +26,14 @@ No son las prácticas enteras, pero tampoco un resumen de dos líneas. Cada prá
 | P12 | [SRI & SAD, qué bonita unión](p12/README.md) | Proxy inverso, certificados, WebDAV, Docker a fondo, npm con Uptime Kuma y osTicket |
 | P13 | [Seguridad perimetral en OCI. Router Linux](p13/README.md) | Cortafuegos en dos capas en la nube (Security List e iptables) y un router Linux con NAT, DMZ y reenvío de puertos |
 
+## PI: Proyecto intermodular
+
+La documentación del proyecto intermodular tiene su propio repositorio, que es el que se entrega. Aquí queda el resumen de cada parte, con el mismo formato que las prácticas.
+
+| N.º | Parte | De qué trata |
+|---|---|---|
+| PI-1 | [Documentación y gestión del conocimiento](pi01/README.md) | Docs as Code con Markdown y Mermaid en GitHub, y bitácora del proyecto con Trilium (Docker) y Obsidian |
+
 ## Material de apoyo
 
 Dos páginas que juntan lo que se repite en varias prácticas.
@@ -33,9 +43,9 @@ Dos páginas que juntan lo que se repite en varias prácticas.
 | [Túneles SSH](extras/tuneles/README.md) | Túnel local, remoto y dinámico, sus parámetros y cómo dejarlos funcionando |
 | [Aplicar cambios sin reiniciar](extras/cambios/README.md) | Cómo se aplica y dónde se guarda cada configuración de las prácticas |
 
-## Guías anteriores
+## ISO: Implantación de Sistemas Operativos
 
-Las entradas del antiguo blog de danielcastilla.es, pasadas aquí como guías, en el mismo formato que las prácticas (objetivo, cómo funciona, qué hice, comandos, problemas y preguntas). Son instalaciones y configuraciones de cursos anteriores. Cada guía tiene su carpeta dentro de `guias/`.
+Guías de la asignatura, que son las entradas del antiguo blog de danielcastilla.es pasadas aquí, en el mismo formato que las prácticas (objetivo, cómo funciona, qué hice, comandos, problemas y preguntas). Son instalaciones y configuraciones de cursos anteriores. Cada guía tiene su carpeta dentro de `guias/`.
 
 ## Enlaces importantes
 
