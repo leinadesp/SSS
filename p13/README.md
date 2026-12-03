@@ -70,6 +70,8 @@ flowchart TB
 6. Análisis del tráfico con `tcpdump`, `iptraf-ng` y `traceroute`, y comprobación tras reiniciar el router.
 7. Puesta en marcha en el aula: las dos tarjetas WAN en la red del centro, `router.sh` instalado en `/root` y pruebas desde un portátil Windows por **las dos IP** de la WAN.
 8. Mejora de la web de la DMZ: una página dinámica de Apache con **SSI** que enseña los datos de la conexión (script `leia-web.sh`).
+9. Estudio de lo que Docker crea solo al levantar el stack de DevOps: red propia, puente, interfaces `veth`, DNS interno y reglas de `iptables`, y qué pasa con `docker compose down` y `up -d`.
+10. `router.sh` v1.4: solo añade comentarios, y el script queda explicado por pasos, sobre todo por qué empieza en `ACCEPT` y termina en `DROP`.
 
 ## Comandos y configuración clave
 
@@ -133,31 +135,32 @@ EOF
 sysctl --system
 ```
 
-Las reglas, por bloques (con variables en lugar de direcciones):
+Las reglas, por bloques y con la numeración de los comentarios de la versión 1.4 (con variables en lugar de direcciones):
 
 ```bash
-# 1. Sin ping a leia: primera regla de FORWARD
+# 3. Reglas: sin ping a leia, primera regla de FORWARD
 iptables -A FORWARD -d $Leia -p icmp --icmp-type echo-request -j DROP
-# 2. Respuestas, ssh al router y ping al router
+# 3. Reglas: respuestas, ssh al router y ping al router
 iptables -A INPUT   -m state --state ESTABLISHED,RELATED -j ACCEPT
 iptables -A FORWARD -m state --state ESTABLISHED,RELATED -j ACCEPT
 iptables -A INPUT -p tcp --dport 22 -j ACCEPT
-# 3. LAN y DMZ salen a Internet
+# 3. Reglas: LAN y DMZ salen a Internet
 iptables -A FORWARD -i $Green  -o $Red -j ACCEPT
 iptables -t nat -A POSTROUTING -s $LAN -o $Red -j SNAT --to-source $IP_RED
 iptables -A FORWARD -i $Orange -o $Red -j ACCEPT
 iptables -t nat -A POSTROUTING -s $DMZ -o $Red -j MASQUERADE
-# 4. La LAN llega a la DMZ (al revés, solo las respuestas)
+# 3. Reglas: la LAN llega a la DMZ (al revés, solo las respuestas)
 iptables -A FORWARD -i $Green -o $Orange -j ACCEPT
-# 5. Desde fuera, solo cuatro DNAT, por las dos WAN (cada uno con su ACCEPT en FORWARD)
+# 4. DNAT: desde fuera, solo cuatro, por las dos WAN (cada uno con su ACCEPT en FORWARD)
 for WAN in $Red $Red2; do
   iptables -t nat -A PREROUTING -i $WAN -p tcp --dport 2222 -j DNAT --to-destination $DevOps:22
   iptables -t nat -A PREROUTING -i $WAN -p tcp --dport 2200 -j DNAT --to-destination $Leia:22
   iptables -t nat -A PREROUTING -i $WAN -p tcp --dport 8880 -j DNAT --to-destination $Leia:80
   iptables -t nat -A PREROUTING -i $WAN -p tcp --dport 8888 -j DNAT --to-destination $DevOps:8888
 done
-# 6. Política cerrada y reglas guardadas
+# 5. Cierre: política cerrada
 iptables -P INPUT DROP ; iptables -P FORWARD DROP
+# 6. Persistencia: reglas guardadas
 netfilter-persistent save
 ```
 
@@ -184,6 +187,37 @@ Las reglas de `iptables` se guardan con `netfilter-persistent`, pero las `ip rul
 **SNAT frente a MASQUERADE.** Los dos cambian la IP de origen de lo que sale. `SNAT` necesita la IP de salida (`--to-source`) y es más eficiente si es fija; `MASQUERADE` la toma de la interfaz en cada paquete, así que sirve cuando la IP puede cambiar.
 
 **El script detecta la IP de la WAN** al ejecutarse (`ip -4 -o addr show`), así que vale tanto en casa como en el aula, siempre que se vuelva a ejecutar tras cambiar de red.
+
+### `router.sh` paso a paso (v1.4)
+El script se ejecuta de arriba abajo y el orden importa: las políticas empiezan abiertas, se crean las reglas y solo al final se cierra el cortafuegos. La versión 1.4 no cambia ninguna regla: solo añade comentarios que explican cada parte.
+
+| Paso | Qué hace | Para qué sirve |
+|---|---|---|
+| 1. Limpieza | `iptables -F`, `-X`, `-Z` y vaciado de `nat` y `mangle` | Parte de cero; el script se puede ejecutar las veces que haga falta |
+| 2. Políticas abiertas | `INPUT`, `OUTPUT` y `FORWARD` en `ACCEPT` | Es temporal: mientras se crean las reglas no se pierde la sesión ssh |
+| 3. Reglas | Loopback, sin ping a leia, `ESTABLISHED,RELATED`, ssh y ping al router, SNAT, MASQUERADE y LAN hacia DMZ | Definen qué tráfico se permite; cada `ACCEPT` queda preparado |
+| 4. DNAT | Los cuatro DNAT en las dos WAN, cada uno con su `ACCEPT` en `FORWARD` (y 4b, la ruta de vuelta de la segunda WAN) | Es la única entrada desde fuera |
+| 5. Cierre | `INPUT` y `FORWARD` en `DROP`; `OUTPUT` en `ACCEPT` | Todo lo que no se ha permitido se descarta |
+| 6. Persistencia | `netfilter-persistent save` y comprobación de `rules.v4` | Las reglas sobreviven al reinicio |
+
+**Por qué empieza en `ACCEPT` y termina en `DROP`.** Las políticas abiertas del principio y el `ACCEPT` del puerto 22 no se contradicen, porque actúan en momentos distintos:
+
+- Al principio, `iptables -F` borra las reglas. Si las políticas ya estuvieran en `DROP`, el router descartaría todo, incluida la sesión ssh con la que se ejecuta el script, y se perdería el acceso.
+- En medio se crean las reglas. Con la política todavía en `ACCEPT`, la del puerto 22 no cambia nada: queda preparada.
+- Al final, `INPUT` y `FORWARD` pasan a `DROP`. Desde ese momento, el `ACCEPT` del puerto 22 es lo que permite entrar por ssh. La sesión que ejecuta el script no se corta porque `ESTABLISHED,RELATED` deja pasar las conexiones que ya existen.
+
+| Regla | Qué hace y por qué |
+|---|---|
+| Loopback (`-i lo`, `-o lo`) | Deja pasar el tráfico interno del propio router |
+| `FORWARD`: `DROP` del `echo-request` hacia leia | Impide el ping a leia; va la primera porque se aplica la primera regla que coincide |
+| `ESTABLISHED,RELATED` | Deja pasar las respuestas, así que basta con permitir el sentido de ida |
+| `INPUT`: TCP 22 e ICMP `echo-request` | ssh al propio router (necesario cuando `INPUT` pasa a `DROP`) y ping al router para las pruebas |
+| LAN y DMZ hacia la WAN | La LAN sale con SNAT (IP fija) y la DMZ con MASQUERADE (IP de la interfaz) |
+| LAN hacia DMZ | La DMZ no puede iniciar conexiones hacia la LAN, solo responder |
+| DNAT 2222, 2200, 8880 y 8888 | Publican ssh y webs de DevOps y leia, repetidos en las dos WAN |
+| Tabla 124 y `CONNMARK` | La respuesta de una conexión que entra por la segunda WAN sale por la misma tarjeta |
+| `-P INPUT DROP` y `-P FORWARD DROP` | Cierran el cortafuegos |
+| `netfilter-persistent save` | Guarda las reglas en `/etc/iptables/rules.v4` |
 
 ### Página dinámica en la DMZ con SSI
 **SSI** (*Server Side Includes*) permite que Apache sustituya directivas dentro de un HTML al servirlo. Se activa el módulo y se habilita para los `.shtml`:
@@ -213,6 +247,33 @@ Fecha y hora:     <!--#echo var="DATE_LOCAL" -->
 ```
 
 La IP del cliente que se ve es la del equipo desde el que se pide, no la del router, porque el DNAT solo cambia el destino y mantiene el origen.
+
+### Qué crea Docker automáticamente (ejercicio 2.4)
+Al levantar el stack `nginx-whoami` en DevOps, Docker crea solo lo necesario para que el servicio sea accesible: una red propia, un puente con su subred, una interfaz virtual por contenedor, un DNS interno y reglas de `iptables`. Se comprueba cada elemento (las direcciones de Docker se muestran como `172.X.0.0/16`):
+
+```bash
+cd /stacks/nginx-whoami
+docker ps                                          # nginx-whoami publica 8888->80; whoami solo expone el 80
+docker network ls                                  # aparece nginx-whoami_default (tipo bridge)
+docker network inspect nginx-whoami_default | head -40   # subred 172.X.0.0/16, puerta de enlace y la IP de cada contenedor
+ip -br a                                           # puente br-IDENTIFICADOR con la IP de la puerta de enlace, y un veth por contenedor
+iptables -t nat -L DOCKER -n                       # DNAT automático: puerto 8888 -> IP del contenedor nginx:80
+iptables -t nat -L POSTROUTING -n                  # un MASQUERADE por cada subred de Docker
+docker exec nginx-whoami getent hosts whoami       # el DNS interno resuelve el nombre del contenedor
+```
+
+| Elemento | Qué crea Docker | Cómo se ve |
+|---|---|---|
+| Red | Una red `bridge` por proyecto, con el nombre del proyecto y el sufijo `_default` | `docker network ls` |
+| Subred y IPs | Una subred `172.X.0.0/16`; la primera IP es la puerta de enlace y cada contenedor recibe otra | `docker network inspect` |
+| Puente e interfaces | Un puente `br-IDENTIFICADOR` y una interfaz `veth` por contenedor que lo une al puente | `ip -br a` |
+| Publicación del puerto | Un `DNAT` en la cadena `DOCKER` de la tabla `nat` | `iptables -t nat -L DOCKER -n` |
+| Salida a Internet | Un `MASQUERADE` por subred en `POSTROUTING` | `iptables -t nat -L POSTROUTING -n` |
+| DNS interno | Cada red propia resuelve los contenedores por su nombre | `docker exec ... getent hosts whoami` |
+
+Por eso `proxy_pass http://whoami:80` funciona sin escribir ninguna IP. Y una petición desde fuera pasa por **dos DNAT**: el del router, que la lleva a DevOps:8888, y el de Docker, que la lleva al contenedor nginx.
+
+**Qué pasa al parar y levantar el stack.** `docker compose down` elimina los contenedores y también la red del proyecto, y desaparecen el puente y las interfaces `veth`. `docker compose up -d` vuelve a crear la red, el puente (con **otro identificador**) y las interfaces. `docker0`, la red por defecto, aparece caída si no tiene contenedores.
 
 ### Analizar el tráfico
 ```bash
@@ -330,6 +391,7 @@ Sobre `DROP` frente a `REJECT`: `DROP` no contesta, por lo que el ping bloqueado
 - **Salida a Internet desde la LAN:** `ping` y `curl -sI` a un servidor externo responden.
 - **Página de la DMZ:** `curl` local y desde fuera por el 8880 enseña la IP del cliente y la fecha.
 - **Persistencia:** tras reiniciar el router siguen cargados los cuatro DNAT, existe `/etc/iptables/rules.v4` y `ip_forward` vale 1.
+- **Docker en DevOps:** con `docker compose down` desaparecen la red, el puente y los `veth`; con `up -d` se crean de nuevo, con otro identificador de puente. `ip -br a` e `iptables -t nat -L DOCKER -n` lo muestran.
 
 ## Resultado
 La parte 1 queda cerrada: la web se sirve en el 8888, el ping está prohibido y las reglas aguantan el reinicio. La parte 2 funciona en casa y en el aula: la LAN y la DMZ salen a Internet, desde fuera solo se llega a los cuatro puertos con DNAT, por las dos IP de la WAN, y la DMZ no responde al ping. La web de la DMZ muestra los datos de la conexión con SSI.
@@ -340,6 +402,8 @@ La parte 1 queda cerrada: la web se sirve en el 8888, el ping está prohibido y 
 - Docker **no pasa por `OUTPUT` ni por `INPUT`** para el tráfico de sus contenedores: para filtrarlos hay que usar `DOCKER-USER`.
 - En un router, el orden de las reglas importa y el **estado de la conexión** (`ESTABLISHED,RELATED`) es lo que permite que las respuestas vuelvan.
 - `tcpdump` en dos interfaces a la vez es la forma más clara de **ver** el NAT.
+- Docker crea por su cuenta red, puente, DNS interno y reglas de `iptables`: conviene saber dónde mirarlas para no pisarlas.
+- En un script de cortafuegos, las políticas se dejan abiertas mientras se configura y se cierran al final, para no perder la sesión ssh.
 
 ## Preguntas que pueden salir
 - **¿Por qué dos capas, Security List e `iptables`?** Son independientes: la primera filtra en la red virtual antes de llegar al servidor; la segunda, en el propio sistema. Si una falla o se configura mal, la otra sigue protegiendo.
@@ -359,6 +423,11 @@ La parte 1 queda cerrada: la web se sirve en el 8888, el ping está prohibido y 
 - **¿Por qué la LAN llega a la DMZ y la DMZ no llega a la LAN?** Se permite `FORWARD` de la LAN a la DMZ; en sentido contrario solo pasan las respuestas (`ESTABLISHED,RELATED`).
 - **¿Por qué `arp_ignore` y `arp_announce`?** Cuando dos tarjetas están en la misma red, evitan que cada una conteste por las IP de la otra.
 - **¿Qué pasa con el SNAT si cambia la IP de la WAN?** Deja de traducir bien: hay que volver a ejecutar el script. El `MASQUERADE` no tiene ese problema.
+- **¿Por qué `router.sh` empieza en `ACCEPT` y termina en `DROP`?** Porque tras `-F` no queda ninguna regla: con la política en `DROP` se cortaría la sesión ssh. Se crean las reglas con la política abierta y al final se cierra; desde ahí, solo pasa lo que tiene un `ACCEPT`.
+- **¿Qué crea Docker al levantar un stack con Compose?** Una red `bridge` propia (`<proyecto>_default`), un puente con su subred, un `veth` por contenedor, un DNS interno y reglas de `iptables` (DNAT para publicar puertos y MASQUERADE para la salida).
+- **¿Cómo resuelve nginx el nombre `whoami`?** Con el DNS interno de la red de Docker, que resuelve los contenedores por su nombre.
+- **¿Qué pasa con la red de Docker al hacer `docker compose down`?** Se eliminan los contenedores y la red del proyecto, con su puente y sus `veth`. Con `up -d` se crean otra vez, con otro identificador de puente.
+- **¿Por qué una petición pasa por dos DNAT?** El del router (Chewaka) la lleva a DevOps:8888 y el de Docker la lleva al contenedor nginx.
 - **¿Cómo compruebo que una regla se está usando?** Con los contadores: `iptables -L -n -v` y `iptables -t nat -L -n -v`.
 
 ## Fuentes
