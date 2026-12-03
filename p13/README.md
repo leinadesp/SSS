@@ -1,7 +1,7 @@
 # P13. Seguridad perimetral en OCI. Router Linux
-<!-- etiquetas: iptables, Security List, OCI, Docker, nginx, router Linux, NAT, DNAT, SNAT, DMZ, VMware, tcpdump -->
+<!-- etiquetas: iptables, Security List, OCI, Docker, nginx, router Linux, NAT, DNAT, SNAT, DMZ, VMware, tcpdump, Wireshark, DHCP, DNS, balanceador de carga -->
 
-> **Estado:** terminada. La parte 1 (OCI) y la parte 2 (router en VMware) funcionan, y el router se ha comprobado en el aula con la red del centro.
+> **Estado:** terminada. El ejercicio 1 (OCI) y el ejercicio 2 (router en VMware) funcionan, y el router se ha comprobado en el aula con la red del centro. La última versión añade capturas con Wireshark, `dhclient`, DNS y un balanceador de carga 75/25.
 
 ## Objetivo
 Controlar quién entra y qué sale de un servidor, en dos escenarios:
@@ -10,7 +10,7 @@ Controlar quién entra y qué sale de un servidor, en dos escenarios:
 2. **En casa o en el aula (VMware):** montar un **router Linux** con `iptables` que enlaza la red exterior con una LAN y una DMZ, con NAT de salida y reenvío de puertos hacia las máquinas internas.
 
 ## Cómo funciona
-**Parte 1: dos capas en la nube.** Un paquete tiene que pasar primero por la Security List de OCI y después por `iptables`. Solo nginx publica un puerto; el contenedor `whoami` queda detrás.
+**Ejercicio 1: dos capas en la nube.** Un paquete tiene que pasar primero por la Security List de OCI y después por `iptables`. Solo nginx publica un puerto; el contenedor `whoami` queda detrás.
 
 ```mermaid
 flowchart LR
@@ -28,7 +28,7 @@ flowchart LR
     N -->|"TCP 8888"| SL --> IP --> NG --> W
 ```
 
-**Parte 2: router Linux.** Chewaka es la única puerta entre la red exterior (WAN) y dos redes internas. Los equipos de dentro salen con NAT; desde fuera solo se llega a lo que tiene una regla de reenvío.
+**Ejercicio 2: router Linux.** Chewaka es la única puerta entre la red exterior (WAN) y dos redes internas. Los equipos de dentro salen con NAT; desde fuera solo se llega a lo que tiene una regla de reenvío.
 
 ```mermaid
 flowchart TB
@@ -51,7 +51,7 @@ flowchart TB
 ```
 
 ## Qué hice
-**Parte 1 (OCI, servidor mordor):**
+**Ejercicio 1 (OCI, servidor mordor):**
 
 1. Estado inicial: ping a Internet correcto, políticas de `iptables` en `ACCEPT` y nada escuchando en el 8888.
 2. Stack `nginx-whoami` en `/stacks` con Docker Compose: nginx publica el 8888 y reenvía a `whoami`, que se resuelve por su nombre en la red de Docker.
@@ -60,22 +60,19 @@ flowchart TB
 5. Comprobaciones: ping bloqueado en el host y en los contenedores, `curl` por HTTPS correcto y web accesible desde fuera.
 6. Reinicio del servidor para ver que las reglas y los contenedores vuelven solos.
 
-**Parte 2 (router Linux en VMware):**
+**Ejercicio 2 (router Linux en VMware), por apartados:**
 
-1. Redes virtuales: dos en puente (salida a la red) y dos internas sin DHCP (LAN y DMZ), para que el único que reparte tráfico sea el router.
-2. Reutilicé una máquina de otra práctica como router (Chewaka, Debian 13): cuatro tarjetas, `ip_forward` y ajustes de ARP en `sysctl.d`, y `nftables` desactivado.
-3. Script `router.sh`: filtrado, SNAT, MASQUERADE, cuatro DNAT por las **dos tarjetas WAN** (con ruta de vuelta propia para la segunda) y política cerrada, con las reglas guardadas.
-4. DMZ con un servidor web (leia, Apache) y LAN con un equipo de trabajo (DevOps) que repite el stack `nginx-whoami` del punto anterior.
-5. Pruebas: ssh por los puertos 2222 y 2200, webs por el 8880 y el 8888, y ping a leia bloqueado.
-6. Análisis del tráfico con `tcpdump`, `iptraf-ng` y `traceroute`, y comprobación tras reiniciar el router.
-7. Puesta en marcha en el aula: las dos tarjetas WAN en la red del centro, `router.sh` instalado en `/root` y pruebas desde un portátil Windows por **las dos IP** de la WAN.
-8. Mejora de la web de la DMZ: una página dinámica de Apache con **SSI** que enseña los datos de la conexión (script `leia-web.sh`).
-9. Estudio de lo que Docker crea solo al levantar el stack de DevOps: red propia, puente, interfaces `veth`, DNS interno y reglas de `iptables`, y qué pasa con `docker compose down` y `up -d`.
-10. `router.sh` v1.4: solo añade comentarios, y el script queda explicado por pasos, sobre todo por qué empieza en `ACCEPT` y termina en `DROP`.
+- **2.1 Escenario:** dos redes virtuales en puente (salida a la red) y dos internas sin DHCP (LAN y DMZ), para que el único que reparte tráfico sea el router. Se reutilizó una máquina de otra práctica como router (Chewaka, Debian 13) con cuatro tarjetas, `ip_forward`, ajustes de ARP en `sysctl.d` y `nftables` desactivado.
+- **2.2 Router con `iptables`:** script `router.sh` con filtrado, SNAT, MASQUERADE, cuatro DNAT por las **dos tarjetas WAN** (con ruta de vuelta propia para la segunda) y política cerrada, con las reglas guardadas. DMZ con un servidor web (leia, Apache, con una página dinámica SSI) y LAN con un equipo de trabajo (DevOps). Puesta en marcha en el aula con las dos WAN en la red del centro. El script (v1.5) tiene versión comentada y otra compacta sin comentarios.
+- **2.3 Capturas:** `tcpdump` en dos interfaces para ver el NAT, `iptraf-ng` con un filtro que solo muestra el tráfico web hacia la DMZ, `ip route get` y `traceroute -i` para saber por qué interfaz sale cada paquete, y una captura `.pcap` analizada con Wireshark.
+- **2.4 Servicio web dockerizado:** estudio de lo que Docker crea solo al levantar el stack de DevOps (red, puente, `veth`, DNS interno y reglas de `iptables`) y qué pasa con `docker compose down` y `up -d`.
+- **2.5 `dhclient`:** pedir y liberar una IP por DHCP en una máquina con un adaptador nuevo en una red con servidor DHCP, y diferenciar DHCP, APIPA y Bonjour/Avahi.
+- **2.6 DNS:** resolución directa e inversa con `dig`, `host`, `nslookup` y `getent`.
+- **2.7 Balanceador de carga:** reparto 75/25 de las peticiones web del puerto 80 entre dos servidores internos, solo con `iptables` (script `balanceador.sh`).
 
 ## Comandos y configuración clave
 
-### Parte 1: nginx, Compose y `iptables` en la nube
+### Ejercicio 1: nginx, Compose y `iptables` en la nube
 El proxy reenvía todo al contenedor `whoami` por su nombre:
 
 ```nginx
@@ -123,7 +120,7 @@ netfilter-persistent save                           # guarda en /etc/iptables/ru
 
 El ICMP es un protocolo de capa 3 (número 1) y **no tiene puertos**: se filtra con `-p icmp` y, si se quiere afinar, por tipo (el ping es el `echo-request`, tipo 8).
 
-### Parte 2: el router (`router.sh`)
+### Ejercicio 2: el router (`router.sh`)
 Primero, el reenvío y los ajustes de ARP, porque dos tarjetas están en la misma red:
 
 ```bash
@@ -188,7 +185,7 @@ Las reglas de `iptables` se guardan con `netfilter-persistent`, pero las `ip rul
 
 **El script detecta la IP de la WAN** al ejecutarse (`ip -4 -o addr show`), así que vale tanto en casa como en el aula, siempre que se vuelva a ejecutar tras cambiar de red.
 
-### `router.sh` paso a paso (v1.4)
+### `router.sh` paso a paso (v1.5)
 El script se ejecuta de arriba abajo y el orden importa: las políticas empiezan abiertas, se crean las reglas y solo al final se cierra el cortafuegos. La versión 1.4 no cambia ninguna regla: solo añade comentarios que explican cada parte.
 
 | Paso | Qué hace | Para qué sirve |
@@ -284,6 +281,98 @@ iptables -t nat -L POSTROUTING -n -v           # contadores de SNAT y MASQUERADE
 traceroute -n 8.8.8.8
 ```
 
+### Capturas ampliadas: iptraf-ng, rutas y Wireshark
+**Filtro en `iptraf-ng`.** Con muchas conexiones cuesta seguir el tráfico, así que se crea un filtro (`web-leia`) en *Filters → IP → Define new filter*:
+
+| Campo | Valor | Qué significa |
+|---|---|---|
+| Source IP / mask | `0.0.0.0` / `0.0.0.0` | Cualquier origen |
+| Destination IP / mask | `IP_DE_LEIA` / `255.255.255.255` | Un solo destino (máscara de 32 bits) |
+| Port | `80` a `80` | Solo el puerto web |
+| Protocols to match | TCP = Y | Solo TCP |
+| Include/Exclude | I | Muestra lo que cumple el filtro |
+| Match opposite | N | No invierte la condición |
+
+Se aplica con *Filters → IP → Apply filter* y se abre *IP traffic monitor → All interfaces*. Tras varias peticiones desde un cliente, solo aparece la conexión cliente → leia por la interfaz de la DMZ.
+
+**Por qué interfaz sale un paquete:**
+
+```bash
+ip route get 8.8.8.8                          # sale por la WAN, vía el router de casa
+ip route get IP_DE_DEVOPS                     # red conectada directamente: sin puerta de enlace
+ip route get 8.8.8.8 from IP_DE_DEVOPS iif ens38   # simula un paquete de la LAN
+traceroute -n -i ens33 8.8.8.8                # fuerza la interfaz de salida
+```
+
+Todo el tráfico hacia Internet sale por la WAN. DevOps y leia tienen un salto más que el router porque antes pasan por él. Un salto `* * *` es un equipo que no contesta, no un fallo.
+
+**`tcpdump` a un fichero y Wireshark.** Con `-w` no se escribe en pantalla: se guarda un `.pcap` que se abre después.
+
+```bash
+tcpdump -i any -n 'tcp port 8880 or tcp port 80' -w /tmp/dnat.pcap
+tcpdump -n -r /tmp/dnat.pcap | head -20
+```
+
+- `-i any` captura en todas las interfaces, así se ve el paquete entrar por la WAN y salir por la DMZ.
+- Con el DNAT, el origen no cambia y solo cambia el destino; la respuesta hace el camino contrario.
+- En Wireshark son útiles los filtros `tcp.port == 8880`, `http` e `ip.addr == IP_DE_LEIA`; *Seguir flujo TCP* reconstruye la conversación (petición `GET` y respuesta `200 OK`) y *Estadísticas → Conversaciones* resume direcciones, puertos y bytes.
+- Un `.pcap` sirve para estudiar sin conexión, filtrar, leer el contenido (con HTTP se ve en claro, con HTTPS no), comprobar SYN, SYN/ACK, ACK y FIN y guardarlo como prueba.
+
+### `dhclient`: DHCP, APIPA y Bonjour
+Una máquina puede tener la IP escrita a mano o pedirla a un servidor DHCP, que se la presta durante un tiempo (concesión). La conversación tiene cuatro pasos: `DHCPDISCOVER` (el cliente pregunta por difusión), `DHCPOFFER` (el servidor ofrece una IP), `DHCPREQUEST` (el cliente la pide) y `DHCPACK` (el servidor confirma).
+
+```bash
+apt install -y isc-dhcp-client
+ip -br a
+dhclient -v ens37        # pide la IP y muestra la conversación
+ip -br a && ip route
+dhclient -r -v ens37     # envía DHCPRELEASE y libera la IP
+```
+
+- La prueba se hace en una máquina con un adaptador nuevo en una red con servidor DHCP (en VMware, NAT). No se prueba en la tarjeta WAN del router: liberar su IP cortaría el ssh y dejaría el router sin red.
+- **APIPA** (Windows): si no hay DHCP, el equipo se pone una IP `169.254.x.x` tras comprobar por ARP que está libre. Sirve para la red local, sin puerta de enlace.
+- **Bonjour (mDNS) y Avahi:** resuelven nombres `.local` sin servidor DNS, por multidifusión (UDP 5353). `avahi-autoipd` es el equivalente de APIPA en Linux.
+- Equivalencias en Windows: `ipconfig /renew`, `ipconfig /release` e `ipconfig /all`.
+
+### DNS: de nombre a IP y de IP a nombre
+```bash
+dig deb.debian.org            # consulta completa
+dig +short deb.debian.org     # solo el resultado
+dig @8.8.8.8 google.com +short   # preguntar a un DNS concreto
+host google.com
+nslookup google.com
+getent hosts google.com       # resuelve como el sistema (usa /etc/hosts y el DNS)
+dig -x 8.8.8.8 +short         # consulta inversa (registro PTR)
+cat /etc/resolv.conf          # DNS que usa el sistema
+```
+
+- `dig` es la más completa: muestra la pregunta, la respuesta, el servidor que contesta y el tiempo. Un `CNAME` es un alias y el número tras el nombre es el **TTL** (segundos que se puede guardar en caché).
+- `nslookup` avisa de que la respuesta es *no autoritativa*: no la da el propietario del dominio, sino un servidor que la tenía en caché.
+- `getent hosts` no pregunta directamente al DNS: usa la configuración del sistema.
+- La consulta inversa pide un registro `PTR` en la zona `in-addr.arpa`, donde la IP se escribe al revés.
+
+### Balanceador de carga 75/25 con `iptables`
+Las peticiones al puerto 80 del router, por las dos WAN, se reparten entre leia (75 %) y DevOps (25 %) con dos DNAT y el módulo `statistic`. Es como un camarero que, de cada cuatro clientes, manda uno a DevOps y tres a leia.
+
+```bash
+for WAN in $Red $Red2; do
+  # 1 de cada 4 conexiones nuevas al puerto 80 -> DevOps (25 %)
+  iptables -t nat -A PREROUTING -i $WAN -p tcp --dport 80 -m statistic --mode nth --every 4 --packet 0 -j DNAT --to-destination $DevOps:8888
+  # El resto (3 de cada 4) -> leia (75 %)
+  iptables -t nat -A PREROUTING -i $WAN -p tcp --dport 80 -j DNAT --to-destination $Leia:80
+done
+netfilter-persistent save
+iptables -t nat -L PREROUTING -n -v --line-numbers
+```
+
+- **Por conexión, no por paquete:** la tabla `nat` solo ve el primer paquete de cada conexión; los demás los trata `conntrack`.
+- **El orden importa:** la regla con `nth` va primero y la general después; al revés, leia se llevaría todo.
+- **El DNAT cambia también el puerto:** DevOps sigue en el 8888 y los clientes entran por el 80.
+- `FORWARD` ya lo permite `router.sh`, así que el balanceador solo añade reglas de `nat`.
+- `nth` reparte de forma exacta; `--mode random --probability` es aleatorio y solo se aproxima con muchas peticiones.
+- **Después de `router.sh` hay que ejecutar `balanceador.sh`:** el vaciado de reglas (`-F`) borra las del balanceador.
+- **Prueba:** 20 peticiones al puerto 80 desde Windows y se cuentan las respuestas (solo DevOps devuelve `Hostname`): salieron 15 a leia y 5 a DevOps, y los contadores de `PREROUTING` coinciden.
+
 ## Definiciones: NAT, iptables y términos de la práctica
 
 ### Conceptos
@@ -365,6 +454,17 @@ Sobre `DROP` frente a `REJECT`: `DROP` no contesta, por lo que el ping bloqueado
 | `netfilter-persistent save` | Guarda las reglas en `/etc/iptables/rules.v4` (paquete `iptables-persistent`) para que se carguen al arrancar |
 | `ip rule` y `ip route` | Reglas de política de rutas y tablas de rutas. Con ellas, la tabla 124 devuelve las respuestas por ens37 |
 
+### Red, DNS y balanceo
+| Término | Qué es |
+|---|---|
+| DHCP | Protocolo que reparte IP, máscara, puerta de enlace y DNS; presta la IP durante una concesión |
+| APIPA | IP automática `169.254.0.0/16` de Windows cuando no hay DHCP; sin puerta de enlace |
+| Bonjour, mDNS y Avahi | Resolución de nombres `.local` sin servidor DNS, por multidifusión |
+| Registro A, PTR y CNAME | A: IPv4 de un nombre. PTR: nombre de una IP. CNAME: alias de otro nombre |
+| TTL | Segundos que una respuesta DNS se puede guardar en caché |
+| `-m statistic --mode nth` | Módulo de `iptables` que actúa sobre un paquete de cada N |
+| pcap | Formato de fichero de capturas de red (`tcpdump -w`), que abre Wireshark |
+
 ## Problemas y soluciones
 - **Perder el SSH al cambiar las reglas de salida de OCI:** la regla antigua era «todos los protocolos». Primero añadí las dos nuevas (TCP y UDP) y después borré la antigua.
 - **El ping de los contenedores no pasaba por `OUTPUT`:** el tráfico reenviado de Docker no usa esa cadena. Hizo falta una regla en `DOCKER-USER`, que Docker consulta antes que las suyas.
@@ -375,6 +475,8 @@ Sobre `DROP` frente a `REJECT`: `DROP` no contesta, por lo que el ping bloqueado
 - **Una sola ruta por defecto:** la segunda tarjeta WAN no lleva puerta de enlace, para que no haya dos.
 - **El SNAT lleva la IP fija:** al pasar de casa al aula hay que volver a ejecutar `router.sh`. El `MASQUERADE` de la DMZ no lo necesita.
 - **Instalar `iptables-persistent` sin DNS:** el router no resolvía nombres y el guardado fallaba en silencio. La versión 1.2 del script comprueba el DNS antes y avisa si no se han guardado las reglas.
+- **`router.sh` borra el balanceador:** el vaciado (`-F`) elimina sus reglas. Hay que ejecutar `balanceador.sh` después de `router.sh`.
+- **Liberar la IP de la WAN corta el ssh:** `dhclient -r` se probó en una máquina con un adaptador nuevo, no en la tarjeta por la que se entra.
 - **Qué se descarta primero:** el `DROP` del ping a leia tiene que ir **la primera** de `FORWARD`; si va después de un `ACCEPT` general, no se llega a evaluar.
 
 ## Cómo lo comprobé
@@ -391,10 +493,13 @@ Sobre `DROP` frente a `REJECT`: `DROP` no contesta, por lo que el ping bloqueado
 - **Salida a Internet desde la LAN:** `ping` y `curl -sI` a un servidor externo responden.
 - **Página de la DMZ:** `curl` local y desde fuera por el 8880 enseña la IP del cliente y la fecha.
 - **Persistencia:** tras reiniciar el router siguen cargados los cuatro DNAT, existe `/etc/iptables/rules.v4` y `ip_forward` vale 1.
+- **Capturas:** `ip route get` y `traceroute -i` confirman que todo lo que va a Internet sale por la WAN; el `.pcap` abierto en Wireshark muestra el DNAT (origen igual, destino cambiado).
+- **DHCP y DNS:** `dhclient -v` enseña los cuatro pasos y `dhclient -r` deja la tarjeta sin IP; `dig -x` devuelve el nombre de una IP.
+- **Balanceador:** 20 peticiones al puerto 80 dan 15 a leia y 5 a DevOps (75/25).
 - **Docker en DevOps:** con `docker compose down` desaparecen la red, el puente y los `veth`; con `up -d` se crean de nuevo, con otro identificador de puente. `ip -br a` e `iptables -t nat -L DOCKER -n` lo muestran.
 
 ## Resultado
-La parte 1 queda cerrada: la web se sirve en el 8888, el ping está prohibido y las reglas aguantan el reinicio. La parte 2 funciona en casa y en el aula: la LAN y la DMZ salen a Internet, desde fuera solo se llega a los cuatro puertos con DNAT, por las dos IP de la WAN, y la DMZ no responde al ping. La web de la DMZ muestra los datos de la conexión con SSI.
+El ejercicio 1 queda cerrado: la web se sirve en el 8888, el ping está prohibido y las reglas aguantan el reinicio. El ejercicio 2 funciona en casa y en el aula: la LAN y la DMZ salen a Internet, desde fuera solo se llega a los cuatro puertos con DNAT, por las dos IP de la WAN, y la DMZ no responde al ping. La web de la DMZ muestra los datos de la conexión con SSI.
 
 ## Lo aprendido
 - Un servicio en la nube se protege en **dos capas** independientes (Security List e `iptables`) y conviene probar cada una por separado.
@@ -403,6 +508,10 @@ La parte 1 queda cerrada: la web se sirve en el 8888, el ping está prohibido y 
 - En un router, el orden de las reglas importa y el **estado de la conexión** (`ESTABLISHED,RELATED`) es lo que permite que las respuestas vuelvan.
 - `tcpdump` en dos interfaces a la vez es la forma más clara de **ver** el NAT.
 - Docker crea por su cuenta red, puente, DNS interno y reglas de `iptables`: conviene saber dónde mirarlas para no pisarlas.
+- `ip route get` y `traceroute -i` dicen por qué interfaz sale un paquete; un `.pcap` guardado permite estudiarlo después en Wireshark.
+- DHCP presta la IP por un tiempo; si no hay servidor, APIPA o Avahi dan una `169.254.x.x`.
+- La resolución de nombres tiene dos sentidos (A y PTR) y `getent` no es lo mismo que `dig`.
+- Un balanceador sencillo se puede hacer con dos DNAT y `statistic`, y hay que reaplicarlo cada vez que se rehace el cortafuegos.
 - En un script de cortafuegos, las políticas se dejan abiertas mientras se configura y se cierran al final, para no perder la sesión ssh.
 
 ## Preguntas que pueden salir
@@ -428,6 +537,14 @@ La parte 1 queda cerrada: la web se sirve en el 8888, el ping está prohibido y 
 - **¿Cómo resuelve nginx el nombre `whoami`?** Con el DNS interno de la red de Docker, que resuelve los contenedores por su nombre.
 - **¿Qué pasa con la red de Docker al hacer `docker compose down`?** Se eliminan los contenedores y la red del proyecto, con su puente y sus `veth`. Con `up -d` se crean otra vez, con otro identificador de puente.
 - **¿Por qué una petición pasa por dos DNAT?** El del router (Chewaka) la lleva a DevOps:8888 y el de Docker la lleva al contenedor nginx.
+- **¿Cómo se reparte el 75/25 con `iptables`?** Con dos DNAT en `PREROUTING`: el primero usa `-m statistic --mode nth --every 4 --packet 0` y manda a DevOps una de cada cuatro conexiones; el segundo, sin condición, manda el resto a leia.
+- **¿Por qué el orden de las dos reglas?** Se aplica la primera que coincide; si la general fuese primera, leia se llevaría todo.
+- **¿Qué pasa con el balanceador al ejecutar `router.sh`?** Su vaciado lo borra: hay que volver a ejecutar `balanceador.sh`.
+- **¿Cómo se obtiene y se libera una IP con `dhclient`?** `dhclient -v ens37` la pide y `dhclient -r -v ens37` la libera.
+- **¿Cuáles son los pasos de DHCP?** `DHCPDISCOVER`, `DHCPOFFER`, `DHCPREQUEST` y `DHCPACK`.
+- **¿Qué es APIPA?** La IP `169.254.x.x` que se pone Windows sin DHCP; en Linux lo hace `avahi-autoipd`.
+- **¿Cómo se consulta el nombre de una IP?** Con una consulta inversa (registro PTR): `dig -x IP +short`, `host IP` o `nslookup IP`.
+- **¿Cómo se guarda una captura?** `tcpdump -w fichero.pcap`; se abre con Wireshark o se lee con `tcpdump -r`.
 - **¿Cómo compruebo que una regla se está usando?** Con los contadores: `iptables -L -n -v` y `iptables -t nat -L -n -v`.
 
 ## Fuentes
@@ -438,3 +555,9 @@ La parte 1 queda cerrada: la web se sirve en el 8888, el ping está prohibido y 
 - [tcpdump: manual](https://www.tcpdump.org/manpages/tcpdump.1.html)
 - [Apache: `mod_include` (SSI)](https://httpd.apache.org/docs/2.4/mod/mod_include.html)
 - [Apache: introducción a SSI](https://httpd.apache.org/docs/2.4/howto/ssi.html)
+- [iptables-extensions: módulo `statistic`](https://ipset.netfilter.org/iptables-extensions.man.html)
+- [RFC 2131: DHCP](https://www.rfc-editor.org/rfc/rfc2131)
+- [RFC 3927: direcciones locales (APIPA)](https://www.rfc-editor.org/rfc/rfc3927)
+- [RFC 6762: DNS multidifusión (mDNS)](https://www.rfc-editor.org/rfc/rfc6762)
+- [RFC 1035: DNS](https://www.rfc-editor.org/rfc/rfc1035)
+- [Wireshark: guía de usuario](https://www.wireshark.org/docs/wsug_html_chunked/)
