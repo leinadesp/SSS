@@ -1,7 +1,7 @@
 # P13. Seguridad perimetral en OCI. Router Linux
-<!-- etiquetas: iptables, Security List, OCI, Docker, nginx, router Linux, NAT, DNAT, SNAT, DMZ, VMware, tcpdump, Wireshark, DHCP, DNS, balanceador de carga -->
+<!-- etiquetas: iptables, Security List, OCI, Docker, nginx, router Linux, NAT, DNAT, SNAT, DMZ, VMware, tcpdump, Wireshark, DHCP, DNS, balanceador de carga, hashlimit, ifupdown -->
 
-> **Estado:** terminada. El ejercicio 1 (OCI) y el ejercicio 2 (router en VMware) funcionan, y el router se ha comprobado en el aula con la red del centro. La última versión añade capturas con Wireshark, `dhclient`, DNS y un balanceador de carga 75/25.
+> **Estado:** terminada. El ejercicio 1 (OCI) y el ejercicio 2 (router en VMware) funcionan, y el router se ha comprobado en el aula con la red del centro. La última versión añade capturas con Wireshark, `dhclient`, DNS, un balanceador de carga 75/25, un límite de ancho de banda para la LAN y reglas que se añaden y se quitan con la tarjeta (`pre-up` y `post-down`).
 
 ## Objetivo
 Controlar quién entra y qué sale de un servidor, en dos escenarios:
@@ -63,12 +63,14 @@ flowchart TB
 **Ejercicio 2 (router Linux en VMware), por apartados:**
 
 - **2.1 Escenario:** dos redes virtuales en puente (salida a la red) y dos internas sin DHCP (LAN y DMZ), para que el único que reparte tráfico sea el router. Se reutilizó una máquina de otra práctica como router (Chewaka, Debian 13) con cuatro tarjetas, `ip_forward`, ajustes de ARP en `sysctl.d` y `nftables` desactivado.
-- **2.2 Router con `iptables`:** script `router.sh` con filtrado, SNAT, MASQUERADE, cuatro DNAT por las **dos tarjetas WAN** (con ruta de vuelta propia para la segunda) y política cerrada, con las reglas guardadas. DMZ con un servidor web (leia, Apache, con una página dinámica SSI) y LAN con un equipo de trabajo (DevOps). Puesta en marcha en el aula con las dos WAN en la red del centro. El script (v1.5) tiene versión comentada y otra compacta sin comentarios.
-- **2.3 Capturas:** `tcpdump` en dos interfaces para ver el NAT, `iptraf-ng` con un filtro que solo muestra el tráfico web hacia la DMZ, `ip route get` y `traceroute -i` para saber por qué interfaz sale cada paquete, y una captura `.pcap` analizada con Wireshark.
+- **2.2 Router con `iptables`:** script `router.sh` con filtrado, SNAT, MASQUERADE, cuatro DNAT por las **dos tarjetas WAN** (con ruta de vuelta propia para la segunda) y política cerrada, con las reglas guardadas. DMZ con un servidor web (leia, Apache, con una página dinámica SSI) y LAN con un equipo de trabajo (DevOps). Puesta en marcha en el aula con las dos WAN en la red del centro. El script (v1.6) tiene versión comentada y otra compacta sin comentarios.
+- **2.3 Capturas:** `tcpdump` en dos interfaces para ver el NAT, `iptraf-ng` con un filtro que solo muestra el tráfico web hacia la DMZ, `ip route get` y `traceroute -i` para saber por qué interfaz sale cada paquete, y una captura `.pcap` analizada con Wireshark. También se estudian las dos WAN, y en el aula se probó con las dos en redes distintas.
 - **2.4 Servicio web dockerizado:** estudio de lo que Docker crea solo al levantar el stack de DevOps (red, puente, `veth`, DNS interno y reglas de `iptables`) y qué pasa con `docker compose down` y `up -d`.
-- **2.5 `dhclient`:** pedir y liberar una IP por DHCP en una máquina con un adaptador nuevo en una red con servidor DHCP, y diferenciar DHCP, APIPA y Bonjour/Avahi.
+- **2.5 `dhclient`:** pedir y liberar una IP por DHCP en una máquina con un adaptador nuevo en una red con servidor DHCP, y diferenciar DHCP, APIPA y Bonjour/Avahi. En el aula también se probó en el propio router, y se comprobó con `curl` que una regla corta el acceso a un sitio concreto.
 - **2.6 DNS:** resolución directa e inversa con `dig`, `host`, `nslookup` y `getent`.
 - **2.7 Balanceador de carga:** reparto 75/25 de las peticiones web del puerto 80 entre dos servidores internos, solo con `iptables` (script `balanceador.sh`).
+- **2.8 Límite de ancho de banda:** una regla con `hashlimit` en `FORWARD` limita a aproximadamente 1 Mbit/s lo que sale de cada equipo de la LAN (script `limite-lan.sh`), y se mide la subida con y sin ella.
+- **2.9 `pre-up` y `post-down` (opcional):** una regla que bloquea el ping hacia DevOps y que vive y muere con la tarjeta, primero en una tarjeta y después con scripts globales en `if-pre-up.d` e `if-post-down.d`.
 
 ## Comandos y configuración clave
 
@@ -142,10 +144,14 @@ iptables -A INPUT   -m state --state ESTABLISHED,RELATED -j ACCEPT
 iptables -A FORWARD -m state --state ESTABLISHED,RELATED -j ACCEPT
 iptables -A INPUT -p tcp --dport 22 -j ACCEPT
 # 3. Reglas: LAN y DMZ salen a Internet
-iptables -A FORWARD -i $Green  -o $Red -j ACCEPT
-iptables -t nat -A POSTROUTING -s $LAN -o $Red -j SNAT --to-source $IP_RED
-iptables -A FORWARD -i $Orange -o $Red -j ACCEPT
-iptables -t nat -A POSTROUTING -s $DMZ -o $Red -j MASQUERADE
+for WAN in $Red $Red2; do
+  IP_W=$(ip -4 -o addr show $WAN 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -1)
+  [ -z "$IP_W" ] && continue            # se salta la WAN que no tenga IP
+  iptables -A FORWARD -i $Green  -o $WAN -j ACCEPT
+  iptables -t nat -A POSTROUTING -s $LAN -o $WAN -j SNAT --to-source $IP_W
+  iptables -A FORWARD -i $Orange -o $WAN -j ACCEPT
+  iptables -t nat -A POSTROUTING -s $DMZ -o $WAN -j MASQUERADE
+done
 # 3. Reglas: la LAN llega a la DMZ (al revés, solo las respuestas)
 iptables -A FORWARD -i $Green -o $Orange -j ACCEPT
 # 4. DNAT: desde fuera, solo cuatro, por las dos WAN (cada uno con su ACCEPT en FORWARD)
@@ -185,7 +191,7 @@ Las reglas de `iptables` se guardan con `netfilter-persistent`, pero las `ip rul
 
 **El script detecta la IP de la WAN** al ejecutarse (`ip -4 -o addr show`), así que vale tanto en casa como en el aula, siempre que se vuelva a ejecutar tras cambiar de red.
 
-### `router.sh` paso a paso (v1.5)
+### `router.sh` paso a paso (v1.6)
 El script se ejecuta de arriba abajo y el orden importa: las políticas empiezan abiertas, se crean las reglas y solo al final se cierra el cortafuegos. La versión 1.4 no cambia ninguna regla: solo añade comentarios que explican cada parte.
 
 | Paso | Qué hace | Para qué sirve |
@@ -209,7 +215,7 @@ El script se ejecuta de arriba abajo y el orden importa: las políticas empiezan
 | `FORWARD`: `DROP` del `echo-request` hacia leia | Impide el ping a leia; va la primera porque se aplica la primera regla que coincide |
 | `ESTABLISHED,RELATED` | Deja pasar las respuestas, así que basta con permitir el sentido de ida |
 | `INPUT`: TCP 22 e ICMP `echo-request` | ssh al propio router (necesario cuando `INPUT` pasa a `DROP`) y ping al router para las pruebas |
-| LAN y DMZ hacia la WAN | La LAN sale con SNAT (IP fija) y la DMZ con MASQUERADE (IP de la interfaz) |
+| LAN y DMZ hacia la WAN | La LAN sale con SNAT (IP fija de esa WAN) y la DMZ con MASQUERADE (IP de la interfaz), por las dos WAN desde la v1.6 |
 | LAN hacia DMZ | La DMZ no puede iniciar conexiones hacia la LAN, solo responder |
 | DNAT 2222, 2200, 8880 y 8888 | Publican ssh y webs de DevOps y leia, repetidos en las dos WAN |
 | Tabla 124 y `CONNMARK` | La respuesta de una conexión que entra por la segunda WAN sale por la misma tarjeta |
@@ -318,6 +324,23 @@ tcpdump -n -r /tmp/dnat.pcap | head -20
 - En Wireshark son útiles los filtros `tcp.port == 8880`, `http` e `ip.addr == IP_DE_LEIA`; *Seguir flujo TCP* reconstruye la conversación (petición `GET` y respuesta `200 OK`) y *Estadísticas → Conversaciones* resume direcciones, puertos y bytes.
 - Un `.pcap` sirve para estudiar sin conexión, filtrar, leer el contenido (con HTTP se ve en claro, con HTTPS no), comprobar SYN, SYN/ACK, ACK y FIN y guardarlo como prueba.
 
+### Las dos WAN del router
+El router tiene dos tarjetas hacia el exterior, y no es obligatorio que estén en redes distintas: si están en la misma, la forma de ver por cuál entra o sale el tráfico es indicar la interfaz en las herramientas (`tcpdump -i ens33` o `tcpdump -i ens37`).
+
+| Tarjeta | Puerta de enlace | Para qué se usa |
+|---|---|---|
+| `ens33` | Sí | WAN principal: de ella sale el tráfico hacia Internet |
+| `ens37` | No | Segunda WAN. En el aula está en el cable; en casa queda sin cable, pero configurada para que el fichero sea el mismo |
+| `ens38` | No | LAN (DevOps) |
+| `ens39` | No | DMZ (leia) |
+
+- **Una sola puerta de enlace:** un equipo tiene una sola ruta por defecto (`default via ...`), la que decide por dónde sale lo que no está en ninguna red conectada. Las redes conectadas directamente no necesitan puerta de enlace, porque su ruta se crea sola al poner la IP.
+- **Consecuencia:** una conexión que entra por la segunda WAN respondería por la ruta por defecto y se perdería. Por eso esa tarjeta tiene su propia tabla de rutas (la 124) y una marca `CONNMARK`: la respuesta sale por la tarjeta por la que entró la petición.
+- **Reglas con las dos WAN:** `router.sh` v1.6 recorre las dos WAN y, por cada una que tenga IP, crea el SNAT de la LAN y el MASQUERADE de la DMZ. Los cuatro DNAT se repiten en las dos.
+- **`tcpdump` por una tarjeta concreta:** `tcpdump -ni ens33 tcp port 8880 -c 6` enseña el saludo TCP (`[S]`, `[S.]`, `[.]`) y las líneas `[P.]` con la petición y la respuesta. Todas llevan la IP del router porque se captura antes del DNAT al entrar y después de deshacerlo al volver; para ver la conexión ya traducida hay que capturar en la tarjeta de la DMZ.
+- **En el aula, con las dos WAN en redes distintas:** la red Wi-Fi del portátil no se pudo usar directamente (el DHCP no contestó). Se pasó una de las tarjetas a la red NAT de VMware, que tiene DHCP y sale a Internet por el portátil, y quedaron dos WAN en redes diferentes. Tras volver a ejecutar `router.sh` y `balanceador.sh`, en `POSTROUTING` aparecen los dos SNAT, cada uno con la IP de su tarjeta, y las webs y los dos ssh responden por la IP de la nueva WAN.
+- **`traceroute` desde la LAN:** el salto 1 es el router (la puerta de enlace de la LAN) y el salto 2 la puerta de enlace del aula, por donde el router saca el tráfico.
+
 ### `dhclient`: DHCP, APIPA y Bonjour
 Una máquina puede tener la IP escrita a mano o pedirla a un servidor DHCP, que se la presta durante un tiempo (concesión). La conversación tiene cuatro pasos: `DHCPDISCOVER` (el cliente pregunta por difusión), `DHCPOFFER` (el servidor ofrece una IP), `DHCPREQUEST` (el cliente la pide) y `DHCPACK` (el servidor confirma).
 
@@ -333,6 +356,33 @@ dhclient -r -v ens37     # envía DHCPRELEASE y libera la IP
 - **APIPA** (Windows): si no hay DHCP, el equipo se pone una IP `169.254.x.x` tras comprobar por ARP que está libre. Sirve para la red local, sin puerta de enlace.
 - **Bonjour (mDNS) y Avahi:** resuelven nombres `.local` sin servidor DNS, por multidifusión (UDP 5353). `avahi-autoipd` es el equivalente de APIPA en Linux.
 - Equivalencias en Windows: `ipconfig /renew`, `ipconfig /release` e `ipconfig /all`.
+
+### `dhclient` en el router y prueba de acceso con `curl`
+El enunciado pide usar `dhclient` en el router. En el aula, con el ssh entrando por la segunda WAN, se puede liberar y pedir IP en la primera sin perder la sesión (en casa no, porque ahí el ssh entra por ella). Hubo que instalar `isc-dhcp-client`.
+
+```bash
+dhclient -r -v ens33
+ip -br a
+dhclient -v ens33
+ip -br a
+cat /etc/resolv.conf
+```
+
+- **Dos IP en la misma tarjeta:** `ifup` lanza su propio `dhclient` y `dhclient -r` solo libera la concesión de su propia instancia, así que la primera IP no desaparece. Se quitó la sobrante con `ip addr del IP/24 dev ens33`.
+- **Efecto en el DNS:** `dhclient` reescribe `/etc/resolv.conf` con el DNS del servidor DHCP. Se devolvió a `nameserver 8.8.8.8`. En leia pasó lo mismo: no resolvía nombres hasta volver a ponerlo.
+
+**Control de acceso con `curl`.** Se comprueba que una regla corta el acceso a un sitio concreto y que, al quitarla, vuelve a funcionar. La prueba se hizo en DevOps con una regla en `OUTPUT`:
+
+```bash
+IP=$(getent ahostsv4 www.speedtest.net | awk 'NR==1{print $1}'); echo $IP
+curl -m 5 --resolve www.speedtest.net:443:$IP -sI https://www.speedtest.net | head -1
+iptables -I OUTPUT -d $IP -j DROP
+curl -m 5 --resolve www.speedtest.net:443:$IP -sI https://www.speedtest.net || echo "BLOQUEADO"
+iptables -D OUTPUT -d $IP -j DROP
+```
+
+- **`-m 5`:** limita la espera a 5 segundos para que el bloqueo se note enseguida.
+- **`--resolve`:** fija la IP a la que se conecta. Hace falta porque el sitio está detrás de Cloudflare y su nombre devuelve varias IP: sin él, `curl` eligió otra distinta de la bloqueada y la página respondió igualmente.
 
 ### DNS: de nombre a IP y de IP a nombre
 ```bash
@@ -372,6 +422,79 @@ iptables -t nat -L PREROUTING -n -v --line-numbers
 - `nth` reparte de forma exacta; `--mode random --probability` es aleatorio y solo se aproxima con muchas peticiones.
 - **Después de `router.sh` hay que ejecutar `balanceador.sh`:** el vaciado de reglas (`-F`) borra las del balanceador.
 - **Prueba:** 20 peticiones al puerto 80 desde Windows y se cuentan las respuestas (solo DevOps devuelve `Hostname`): salieron 15 a leia y 5 a DevOps, y los contadores de `PREROUTING` coinciden.
+
+### Qué hubo que cambiar para el balanceador
+- **El puerto de DevOps no se toca:** los clientes entran siempre por el 80 y el DNAT cambia el destino al 8888. No hace falta cambiar el `docker-compose`.
+- **Reglas nuevas en `PREROUTING`:** con `statistic --mode nth`, repetidas en las dos WAN, después de los DNAT de siempre.
+- **`router.sh` v1.6:** el SNAT y el MASQUERADE se crean por las dos WAN; antes solo por la primera, y lo que entraba por la segunda no podía salir bien.
+- **`FORWARD` no hizo falta cambiarlo:** ya permitía los dos destinos.
+- **Una sorpresa:** por el cable del aula el reparto salió 10 a 10 en lugar de 5 a 15. Con `tcpdump -i any` se vio que cada SYN llegaba dos veces (mismo instante, misma MAC de origen), así que `nth every 4` contaba dos paquetes por conexión. La duplicación viene del puente de VMware entre el portátil y la máquina virtual, no de las reglas; por otra red, o con un cliente externo real, el reparto sale 15/5.
+
+### Ejercicio 8: límite de ancho de banda de la LAN (~1 Mbit/s)
+Se limita lo que sale de cada equipo de la LAN con el módulo `hashlimit`, que lleva un contador de velocidad por clave (aquí, la IP de origen). La regla va en `FORWARD`, para lo que entra por la LAN y sale por una WAN, y **antes** del `ACCEPT` general: `iptables` aplica la primera regla que coincide, así que se inserta con `-I`.
+
+```bash
+for WAN in $Red $Red2; do
+  iptables -I FORWARD -i $Green -o $WAN -m hashlimit \
+    --hashlimit-above 128kb/s --hashlimit-burst 256kb \
+    --hashlimit-mode srcip --hashlimit-name lan-1mbit-$WAN -j DROP
+done
+netfilter-persistent save
+iptables -L FORWARD -n -v --line-numbers
+```
+
+| Parte de la regla | Qué hace |
+|---|---|
+| `--hashlimit-above 128kb/s` | Se cumple al superar 128 KB/s. 1 Mbit/s son 125 000 bytes/s, y 128 KB/s es el valor redondo más cercano |
+| `--hashlimit-burst 256kb` | Lo que se deja pasar de golpe antes de descartar. `iptables` exige al menos 131 072 bytes para este límite |
+| `--hashlimit-mode srcip` | Un contador por IP de origen: cada equipo de la LAN tiene su propio 1 Mbit/s |
+| `--hashlimit-name` | Nombre del contador (obligatorio y único por regla) |
+| `-j DROP` | Lo que pasa del límite se descarta; TCP lo interpreta como congestión y baja la velocidad |
+
+- **Dónde se ejecuta:** en el router, después de `router.sh` (su vaciado borra la regla). La primera versión usaba una ráfaga de 32 KB y `iptables` la rechazó; también se ejecutó una vez por error en DevOps, y la regla se aplica en el router.
+- **Prueba:** se sube un fichero de 3 MB con `curl` desde DevOps a un servidor externo, sin la regla y con ella.
+
+```bash
+head -c 3M /dev/urandom > /tmp/3MB.bin
+curl -s -o /dev/null -w "Subida: %{speed_upload} bytes/s\n" -X POST --data-binary @/tmp/3MB.bin https://speed.cloudflare.com/__up
+```
+
+| Situación | Velocidad de subida |
+|---|---|
+| Sin límite | 5 737 259 bytes/s (unos 46 Mbit/s) |
+| Con el límite | 143 029 bytes/s (unos 1,14 Mbit/s), el objetivo de aproximadamente 1 Mbit/s |
+
+Los contadores de `FORWARD` lo confirman: la regla descartó 322 paquetes (1198 KB).
+
+### Ejercicio 9 (opcional): reglas con `pre-up` y `post-down`
+`ifupdown` ejecuta órdenes al subir y al bajar una tarjeta: `pre-up` justo antes de levantarla y `post-down` justo después de bajarla. Sirven para que una regla de `iptables` viva y muera con la tarjeta. El ejemplo bloquea el ping del router hacia DevOps. Se probó en la tarjeta de la DMZ y no en la del ssh, porque bajarla cortaría la sesión.
+
+**Parte A: en una tarjeta.** En el bloque de la tarjeta de `/etc/network/interfaces`:
+
+```
+pre-up iptables -A OUTPUT -p icmp --icmp-type echo-request -d IP_DE_DEVOPS -j DROP
+post-down iptables -D OUTPUT -p icmp --icmp-type echo-request -d IP_DE_DEVOPS -j DROP
+```
+
+Con la tarjeta levantada la regla está en `OUTPUT` y el ping falla (100 % perdidos); al bajarla, `post-down` borra la regla y el ping vuelve a funcionar. Antes de seguir se devolvió el fichero a su estado anterior y se quitó la regla a mano, para no duplicarla con el método global.
+
+**Parte B: scripts globales.** En Debian, lo mismo para cualquier tarjeta se hace con scripts en `/etc/network/if-pre-up.d/` y `/etc/network/if-post-down.d/`, que se ejecutan para toda interfaz (con su nombre en la variable `IFACE`) y necesitan `chmod +x`:
+
+| Script | Qué hace |
+|---|---|
+| `block-ping` (pre-up) | Ignora `lo`. Añade la regla solo si no existe (`iptables-save` con `grep -q`), así que no se duplica al levantar varias tarjetas. Registra con `logger` |
+| `unblock-ping` (post-down) | Ignora `lo`. Cuenta las interfaces activas y solo quita la regla cuando cae la última |
+
+```bash
+[ "$IFACE" = "lo" ] && exit 0
+if ! iptables-save | grep -q -- "-d IP_DE_DEVOPS/32 -p icmp -m icmp --icmp-type 8 -j DROP"; then
+  iptables -A OUTPUT -p icmp --icmp-type echo-request -d IP_DE_DEVOPS -j DROP
+  logger "block-ping: regla AÑADIDA por $IFACE"
+fi
+exit 0
+```
+
+Al bajar y subir la tarjeta dos veces la regla aparece **una sola vez**, y al bajarla no se borra porque siguen activas las demás. El vaciado de `router.sh` borra esta regla; vuelve en el siguiente `ifup` de cualquier tarjeta.
 
 ## Definiciones: NAT, iptables y términos de la práctica
 
@@ -464,6 +587,10 @@ Sobre `DROP` frente a `REJECT`: `DROP` no contesta, por lo que el ping bloqueado
 | TTL | Segundos que una respuesta DNS se puede guardar en caché |
 | `-m statistic --mode nth` | Módulo de `iptables` que actúa sobre un paquete de cada N |
 | pcap | Formato de fichero de capturas de red (`tcpdump -w`), que abre Wireshark |
+| `hashlimit` | Módulo de `iptables` que limita la velocidad con un contador por clave (por ejemplo, por IP de origen) |
+| Ráfaga (burst) | Cantidad que se deja pasar de golpe antes de empezar a limitar |
+| `pre-up` y `post-down` | Órdenes de `/etc/network/interfaces` que se ejecutan justo antes de levantar una tarjeta y justo después de bajarla |
+| Hooks `if-*.d` | Scripts que `ifupdown` ejecuta para toda interfaz, con su nombre en `IFACE`; necesitan permiso de ejecución |
 
 ## Problemas y soluciones
 - **Perder el SSH al cambiar las reglas de salida de OCI:** la regla antigua era «todos los protocolos». Primero añadí las dos nuevas (TCP y UDP) y después borré la antigua.
@@ -476,6 +603,11 @@ Sobre `DROP` frente a `REJECT`: `DROP` no contesta, por lo que el ping bloqueado
 - **El SNAT lleva la IP fija:** al pasar de casa al aula hay que volver a ejecutar `router.sh`. El `MASQUERADE` de la DMZ no lo necesita.
 - **Instalar `iptables-persistent` sin DNS:** el router no resolvía nombres y el guardado fallaba en silencio. La versión 1.2 del script comprueba el DNS antes y avisa si no se han guardado las reglas.
 - **`router.sh` borra el balanceador:** el vaciado (`-F`) elimina sus reglas. Hay que ejecutar `balanceador.sh` después de `router.sh`.
+- **El reparto 10/10 por el cable del aula:** cada SYN llegaba duplicado por el puente de VMware con el portátil. No es un fallo de las reglas; por otra red sale 15/5.
+- **`hashlimit` rechazó la regla:** con una ráfaga de 32 KB, porque la mínima para 128 KB/s es de 131 072 bytes. Con 256 KB funciona.
+- **El límite y el `pre-up` se pierden al ejecutar `router.sh`:** su vaciado borra esas reglas; hay que volver a ejecutar `limite-lan.sh` y, para el ping, volver a levantar una tarjeta.
+- **`dhclient` dejó dos IP en la misma tarjeta y cambió el DNS:** `ifup` ya había lanzado el suyo; hubo que quitar la IP sobrante y devolver `nameserver 8.8.8.8`.
+- **`curl` eligió otra IP del sitio:** el nombre devuelve varias; se fijó con `--resolve`.
 - **Liberar la IP de la WAN corta el ssh:** `dhclient -r` se probó en una máquina con un adaptador nuevo, no en la tarjeta por la que se entra.
 - **Qué se descarta primero:** el `DROP` del ping a leia tiene que ir **la primera** de `FORWARD`; si va después de un `ACCEPT` general, no se llega a evaluar.
 
@@ -496,6 +628,8 @@ Sobre `DROP` frente a `REJECT`: `DROP` no contesta, por lo que el ping bloqueado
 - **Capturas:** `ip route get` y `traceroute -i` confirman que todo lo que va a Internet sale por la WAN; el `.pcap` abierto en Wireshark muestra el DNAT (origen igual, destino cambiado).
 - **DHCP y DNS:** `dhclient -v` enseña los cuatro pasos y `dhclient -r` deja la tarjeta sin IP; `dig -x` devuelve el nombre de una IP.
 - **Balanceador:** 20 peticiones al puerto 80 dan 15 a leia y 5 a DevOps (75/25).
+- **Límite de ancho de banda:** la subida pasa de unos 46 Mbit/s a unos 1,14 Mbit/s con la regla, y los contadores de `FORWARD` muestran los paquetes descartados.
+- **`pre-up` y `post-down`:** con la tarjeta levantada el ping a DevOps falla; con ella caída, funciona. Con los scripts globales la regla aparece una sola vez.
 - **Docker en DevOps:** con `docker compose down` desaparecen la red, el puente y los `veth`; con `up -d` se crean de nuevo, con otro identificador de puente. `ip -br a` e `iptables -t nat -L DOCKER -n` lo muestran.
 
 ## Resultado
@@ -512,6 +646,9 @@ El ejercicio 1 queda cerrado: la web se sirve en el 8888, el ping está prohibid
 - DHCP presta la IP por un tiempo; si no hay servidor, APIPA o Avahi dan una `169.254.x.x`.
 - La resolución de nombres tiene dos sentidos (A y PTR) y `getent` no es lo mismo que `dig`.
 - Un balanceador sencillo se puede hacer con dos DNAT y `statistic`, y hay que reaplicarlo cada vez que se rehace el cortafuegos.
+- `hashlimit` limita la velocidad por IP, y la regla tiene que ir antes del `ACCEPT` general.
+- Un equipo tiene una sola ruta por defecto; la segunda WAN necesita su propia tabla de rutas para que las respuestas salgan por donde entraron.
+- Una captura con resultados raros puede deberse al entorno (aquí, un puente de VMware que duplicaba paquetes) y no a las reglas.
 - En un script de cortafuegos, las políticas se dejan abiertas mientras se configura y se cierran al final, para no perder la sesión ssh.
 
 ## Preguntas que pueden salir
@@ -537,6 +674,15 @@ El ejercicio 1 queda cerrado: la web se sirve en el 8888, el ping está prohibid
 - **¿Cómo resuelve nginx el nombre `whoami`?** Con el DNS interno de la red de Docker, que resuelve los contenedores por su nombre.
 - **¿Qué pasa con la red de Docker al hacer `docker compose down`?** Se eliminan los contenedores y la red del proyecto, con su puente y sus `veth`. Con `up -d` se crean otra vez, con otro identificador de puente.
 - **¿Por qué una petición pasa por dos DNAT?** El del router (Chewaka) la lleva a DevOps:8888 y el de Docker la lleva al contenedor nginx.
+- **¿Cómo se limita el ancho de banda de la LAN a 1 Mbit/s?** Con `hashlimit` en `FORWARD`: `--hashlimit-above 128kb/s --hashlimit-burst 256kb --hashlimit-mode srcip -j DROP`, para lo que entra por la LAN y sale por una WAN.
+- **¿Por qué esa regla va la primera de `FORWARD`?** Porque se aplica la primera que coincide; con el `ACCEPT` de LAN a WAN antes, el límite nunca se miraría.
+- **¿Por qué 128 KB/s y ráfaga de 256 KB?** 1 Mbit/s son 125 000 bytes/s y 128 KB/s es el valor redondo más cercano; `iptables` exige una ráfaga de al menos 131 072 bytes.
+- **¿Para qué sirven `pre-up` y `post-down`?** Para que una regla se añada antes de levantar una tarjeta y se quite después de bajarla.
+- **¿Cómo se hace para todas las tarjetas?** Con scripts en `if-pre-up.d` e `if-post-down.d`, con `chmod +x`; el de bajada solo quita la regla cuando cae la última interfaz.
+- **¿Por qué solo una WAN lleva puerta de enlace?** Porque un equipo tiene una sola ruta por defecto; la otra responde por su tabla propia con `CONNMARK`.
+- **¿Qué cambió en `router.sh` v1.6?** El SNAT y el MASQUERADE se crean por las dos WAN, saltando la que no tenga IP.
+- **¿Por qué el reparto salió 10/10 por el cable del aula?** Cada SYN llegaba duplicado por el puente de VMware; `nth every 4` contaba dos paquetes por conexión.
+- **¿Por qué `dhclient` dejó dos IP en una tarjeta?** `ifup` lanza el suyo y `dhclient -r` solo libera la concesión de su instancia.
 - **¿Cómo se reparte el 75/25 con `iptables`?** Con dos DNAT en `PREROUTING`: el primero usa `-m statistic --mode nth --every 4 --packet 0` y manda a DevOps una de cada cuatro conexiones; el segundo, sin condición, manda el resto a leia.
 - **¿Por qué el orden de las dos reglas?** Se aplica la primera que coincide; si la general fuese primera, leia se llevaría todo.
 - **¿Qué pasa con el balanceador al ejecutar `router.sh`?** Su vaciado lo borra: hay que volver a ejecutar `balanceador.sh`.
@@ -561,3 +707,6 @@ El ejercicio 1 queda cerrado: la web se sirve en el 8888, el ping está prohibid
 - [RFC 6762: DNS multidifusión (mDNS)](https://www.rfc-editor.org/rfc/rfc6762)
 - [RFC 1035: DNS](https://www.rfc-editor.org/rfc/rfc1035)
 - [Wireshark: guía de usuario](https://www.wireshark.org/docs/wsug_html_chunked/)
+- [Debian: `interfaces(5)` (`pre-up`, `post-down`, hooks `if-*.d`)](https://manpages.debian.org/trixie/ifupdown/interfaces.5.en.html)
+- [Debian: `dhclient(8)`](https://manpages.debian.org/trixie/isc-dhcp-client/dhclient.8.en.html)
+- [`ip-rule(8)`: enrutamiento por políticas](https://man7.org/linux/man-pages/man8/ip-rule.8.html)
